@@ -258,7 +258,7 @@ VS.render = async () => {
     window.scrollTo(0, 0);
   } catch (e) {
     console.error(e);
-    app.innerHTML = `<div class="screen bg-light"><div class="center"><div class="auth"><h1 class="title">Something went wrong</h1><p class="error">${esc(e.message)}</p><a class="btn primary" href="#/">Start again</a></div></div></div>`;
+    app.innerHTML = `<div class="screen bg-light"><div class="center"><div class="auth"><h1 class="title">Something went wrong</h1><p class="error">${esc(e.message)}</p><div style="display:flex;gap:10px;flex-wrap:wrap"><a class="btn primary" href="#/">Start again</a><button class="btn ghost" data-signout>Sign out</button></div></div></div></div>`;
   }
 };
 

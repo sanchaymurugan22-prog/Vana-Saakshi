@@ -286,8 +286,8 @@ VS.route('/frc', async (app) => {
   const fresh = claims.filter(c => new Date(c.createdAt).getTime() > weekAgo);
   const ready = claims.filter(c => c.stage === 4 && c.status === 'active');
   const sorted = claims.slice().sort((a, b) => (a.status !== 'active') - (b.status !== 'active') || a.stage - b.stage || b.createdAt.localeCompare(a.createdAt));
-  claims.forEach(c => { if (c.frcReturn) activity.push({ at: c.frcReturn.at, text: `${c.id} sent back for correction` }); c.witnesses.filter(w => w.frc).forEach(w => activity.push({ at: w.frc.at, text: `You ${w.frc.decision === 'accepted' ? 'confirmed' : 'rejected'} witness ${w.name} for ${c.id}` })); });
   const activity = [];
+  claims.forEach(c => { if (c.frcReturn) activity.push({ at: c.frcReturn.at, text: `${c.id} sent back for correction` }); c.witnesses.filter(w => w.frc).forEach(w => activity.push({ at: w.frc.at, text: `You ${w.frc.decision === 'accepted' ? 'confirmed' : 'rejected'} witness ${w.name} for ${c.id}` })); });
   claims.forEach(c => {
     activity.push({ at: c.createdAt, text: `New claim ${c.id} (${c.name}) · ${c.filedVia === 'phone' ? 'by phone' : 'by FRC'}` });
   });
