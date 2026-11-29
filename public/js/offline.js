@@ -167,6 +167,28 @@ route('GET', '/api/my/calls', async (req) => {
   const calls = store.db.calls.filter(c => c.phone === u.phone || (c.claimId && ids.has(c.claimId) && c.kind === 'witness'));
   return { calls: calls.map(stripCall).sort((a, b) => b.at.localeCompare(a.at)) };
 });
+// Everything we hold about the signed-in family member
+route('GET', '/api/my/profile', async (req) => {
+  const u = auth(req, ['user']);
+  const db = store.db;
+  const claims = myClaims(u).slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const calls = db.calls.filter(c => c.phone === u.phone).sort((a, b) => b.at.localeCompare(a.at));
+  const latest = claims[0];
+  const village = (latest && latest.form.village) || u.area || '';
+  const frc = db.users.find(x => x.role === 'frc' && x.area === village);
+  const langs = [...new Set(calls.map(c => c.language || 'en'))];
+  const sealed = db.ledger.filter(e => claims.some(c => c.id === e.claimId) || (e.type === 'call' && calls.some(c => c.id === e.ref))).length;
+  return {
+    user: { name: u.name, phone: u.phone, area: u.area, status: u.status, createdAt: u.createdAt, createdBy: u.createdBy || 'app' },
+    village, district: (latest && latest.form.district) || 'Nilgiris',
+    family: latest ? { spouse: latest.form.spouse, familySize: latest.form.familySize, years: latest.form.years, crops: latest.form.crops, neighbours: latest.form.neighbours, from: latest.id } : null,
+    frc: frc ? { name: frc.name, phone: frc.phone, area: frc.area } : null,
+    claims: claims.map(c => ({ id: c.id, status: c.status, stage: c.stage, stageName: store.STAGES[c.stage], createdAt: c.createdAt, type: c.type || 'individual' })),
+    stats: { claims: claims.length, calls: calls.length, sealed, lastCallAt: calls[0] ? calls[0].at : null },
+    languages: langs
+  };
+});
+
 // The living case record of one claim: summary, every step, calls and seals
 route('GET', '/api/my/claims/:id/record', async (req, url, p) => {
   const u = auth(req, ['user']);

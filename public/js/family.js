@@ -437,6 +437,84 @@ VS.route('/calls', async (app, params) => {
   draw();
 }, { roles: ['user'] });
 
+// ---------- Profile: everything we hold about the family member
+VS.route('/profile', async (app) => {
+  app.innerHTML = VS.familyShell('Profile', '<p class="muted">Loading…</p>');
+  const d = await api('GET', '/api/my/profile');
+  const u = d.user, fam = d.family;
+  const langNames = d.languages.map(l => langName(l) === 'en' ? 'English' : langName(l)).map(x => x === 'en' ? 'English' : x);
+  const appLang = (VS.LANGS.find(l => l[0] === VS.state.lang) || VS.LANGS[0]);
+  const row = (k, v, ic) => `<div class="pf-row">${ic ? `<span class="pf-ic">${icon(ic, '#1E3B2C', 17, 2)}</span>` : ''}<span class="pf-k">${esc(k)}</span><span class="pf-v">${v}</span></div>`;
+  const nb = fam && fam.neighbours ? fam.neighbours : {};
+  app.innerHTML = VS.familyShell('Profile', `
+    <section class="pf-hero" aria-label="Your profile">
+      <span class="pf-av">${esc((u.name || '?')[0])}</span>
+      <div class="pf-who">
+        <span class="k">Family member</span>
+        <h1>${esc(u.name)}</h1>
+        <div class="pf-tags">
+          <span>${icon('phone', '#E9B98F', 15, 2)}${fmt.phone(u.phone)}</span>
+          ${d.village ? `<span>${icon('map', '#E9B98F', 15, 2)}${esc(d.village)}, ${esc(d.district)}</span>` : ''}
+          ${langNames.length ? `<span>${icon('globe', '#E9B98F', 15, 2)}Speaks ${esc(langNames.join(', '))}</span>` : ''}
+          <span>${icon('check', '#9FD3B4', 15, 2.4)}Account active</span>
+        </div>
+      </div>
+      <div class="pf-hstats">
+        <a href="#/claim"><b>${d.stats.claims}</b><span>Claim${d.stats.claims === 1 ? '' : 's'}</span></a>
+        <a href="#/calls"><b>${d.stats.calls}</b><span>Call${d.stats.calls === 1 ? '' : 's'}</span></a>
+        <a href="#/claim"><b>${d.stats.sealed}</b><span>Sealed records</span></a>
+      </div>
+    </section>
+    <div class="pf-grid">
+      <section class="card pf-card" aria-label="Personal details">
+        <span class="label">Personal details</span>
+        ${row('Full name', esc(u.name), 'users')}
+        ${row('Mobile number', fmt.phone(u.phone), 'phone')}
+        ${row('Village', esc(d.village || '—'), 'map')}
+        ${row('District', esc(d.district || '—'), 'land')}
+        ${row('Account type', 'Family', 'home')}
+        ${row('Registered', `${u.createdBy === 'phone line' ? 'Automatically, by calling ' + VS.state.config.tollFree : 'In the app'}${u.createdAt ? ' · ' + fmt.date(u.createdAt) : ''}`, 'cal')}
+      </section>
+      <section class="card pf-card" aria-label="Family and land">
+        <div class="between"><span class="label">Family and land</span>${fam ? `<a class="small" href="#/claim?id=${fam.from}" style="font-weight:600">From ${esc(fam.from)} →</a>` : ''}</div>
+        ${fam ? `
+          ${row(fam.spouse && fam.spouse !== 'None' ? 'Husband / wife' : 'Married', esc(fam.spouse && fam.spouse !== 'None' ? fam.spouse : 'No'), 'users')}
+          ${row('Family size', esc(fam.familySize) + ' people', 'home')}
+          ${row('Years on the land', esc(fam.years) + ' years', 'clock')}
+          ${row('Crops', esc((fam.crops || []).join(', ')), 'leaf')}
+          ${row('Boundaries', [['N', nb.north], ['E', nb.east], ['S', nb.south], ['W', nb.west]].map(([k, v]) => k + ' ' + esc(String(v || '').replace(/^(The|A|An)\b/, m => m.toLowerCase()))).join(' · '), 'map')}`
+        : `<p class="small muted" style="margin:10px 0 0">Your family and land details will appear here after you file a claim by phone.</p>`}
+      </section>
+      <div class="pf-stack">
+      <section class="card pf-card" aria-label="Your FRC member">
+        <span class="label">Your FRC member</span>
+        ${d.frc ? `<div class="pf-frc"><span class="avatar" style="width:52px;height:52px;font-size:24px">${esc(d.frc.name[0])}</span><span><b>${esc(d.frc.name)}</b><span>Forest Rights Committee · ${esc(d.frc.area)}</span></span></div>
+          <p class="small muted" style="margin:0">Your FRC member sees your claims and helps with witnesses, the field visit and the Gram Sabha.</p>
+          <a class="btn ghost" href="tel:+91${d.frc.phone}">${icon('phone', '#1E3B2C', 16, 2)}Call ${esc(d.frc.name)} · ${fmt.phone(d.frc.phone)}</a>`
+        : '<p class="small muted" style="margin:10px 0 0">You will see your FRC member here after your first claim.</p>'}
+      </section>
+      <section class="card pf-card" aria-label="My claims">
+        <div class="between"><span class="label">My claims</span><a class="small" href="#/claim" style="font-weight:600">All →</a></div>
+        ${d.claims.length ? `<div class="pf-claims">${d.claims.slice(0, 4).map(c => `<a href="#/claim?id=${c.id}"><span class="mono"><b>${esc(c.id)}</b></span><span>${c.status === 'titled' ? 'Title approved' : c.status === 'rejected' ? 'Not accepted' : 'Step ' + (c.stage + 1) + ' of 8 · ' + esc(c.stageName)}</span>${icon('arrow', '#1E3B2C', 15, 2)}</a>`).join('')}</div>` : '<p class="small muted" style="margin:10px 0 0">No claims yet.</p>'}
+        ${row('Last call', d.stats.lastCallAt ? fmt.dt(d.stats.lastCallAt) : '—', 'in')}
+      </section>
+      </div>
+      <section class="card pf-card pf-wide" aria-label="App settings">
+        <span class="label">App settings</span>
+        <div class="pf-row"><span class="pf-ic">${icon('globe', '#1E3B2C', 17, 2)}</span><span class="pf-k">App language</span>
+          <select id="lang" class="pf-select" aria-label="App language">${VS.LANGS.map(([code, native, eng]) => `<option value="${code}" ${code === appLang[0] ? 'selected' : ''}>${eng}${code !== 'en' ? ' · ' + native : ''}</option>`).join('')}</select></div>
+        ${row('Callbacks', 'We call ' + fmt.phone(u.phone) + ' at every step', 'out')}
+        ${row('Toll-free line', VS.state.config.tollFree, 'phone')}
+      </section>
+      <section class="card pf-card pf-privacy" aria-label="Your data">
+        <span class="label">Your data</span>
+        <p class="small" style="margin:0;line-height:1.6">Your details come from your own calls to the toll-free line. Every claim and call is sealed, so nobody can change them without it showing. To correct anything, tell your FRC member or call ${VS.state.config.tollFree}.</p>
+        <button class="btn ghost" data-signout>${icon('logout', '#1E3B2C', 16, 2)}Sign out</button>
+      </section>
+    </div>`);
+  $('#lang', app).onchange = e => { VS.state.lang = e.target.value; localStorage.setItem('vs.lang', e.target.value); toast('Language changed to ' + VS.LANGS.find(l => l[0] === e.target.value)[2]); };
+}, { roles: ['user'] });
+
 // ---------- Saathi AI: chat like a modern AI assistant, with past chats on the left
 VS.route('/assistant', async (app, params) => {
   const u = VS.state.user;

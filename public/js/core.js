@@ -63,6 +63,7 @@ const ICONS = {
   pause: '<rect x="6.5" y="5" width="3.5" height="14" rx="1"/><rect x="14" y="5" width="3.5" height="14" rx="1"/>',
   filter: '<path d="M4 6h16M7 12h10M10 18h4"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
+  leaf: '<path d="M5 19c0-8 5-13 14-14-1 9-6 14-14 14z"/><path d="M5 19l7-7"/>',
   arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
   chevron: '<path d="M6 9l6 6 6-6"/>',
   key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/>',
@@ -177,9 +178,8 @@ VS.familyShell = (active, content, cls = '') => {
   <div class="drawer-bg" data-close-menu></div>
   <aside class="drawer" aria-label="Menu">
     <div class="drawer-head">${brand('#/home')}<button class="menu-btn" data-close-menu aria-label="Close menu">${icon('x', '#1E3B2C', 22, 2)}</button></div>
-    <div class="drawer-user"><span class="avatar">${esc((u.name || '?')[0])}</span><span><b>${esc(u.name)}</b><span>${fmt.phone(u.phone)}</span></span></div>
     <nav aria-label="Main">${items.map(([ic, n, h]) => `<a href="${h}" class="${n === active ? 'on' : ''}">${icon(ic, n === active ? '#FBF7EE' : '#1E3B2C', 19)}${n}</a>`).join('')}</nav>
-    <a href="tel:108" class="drawer-emg">${icon('phone', '#fff', 18, 2.2)}Emergency · call 108</a>
+    <a href="#/profile" class="drawer-user ${active === 'Profile' ? 'on' : ''}" aria-label="My profile"><span class="avatar">${esc((u.name || '?')[0])}</span><span class="du-t"><b>${esc(u.name)}</b><span>${fmt.phone(u.phone)}</span><em>View profile</em></span>${icon('arrow', '#6B6250', 16, 2)}</a>
     <button class="drawer-out" data-signout>${icon('logout', '#6B6250', 18)}Sign out</button>
   </aside>
   <main class="page ${cls}">${content}</main>
