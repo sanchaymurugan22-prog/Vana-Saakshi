@@ -19,32 +19,97 @@ const sealPill = ok => ok ? pill('Verified', 'green', 'check') : pill('Tampered'
 const statBox = (n, l, cls = '', color) => `<div class="${cls}"><span class="label">${l}</span><p class="n" ${color ? `style="color:${color}"` : ''}>${n}</p></div>`;
 
 // mini SVG map of a boundary
+// ---------- Real map: satellite or street tiles with the GPS boundary drawn on top
+const TILE = {
+  sat: (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`,
+  map: (z, x, y) => `https://tile.openstreetmap.org/${z}/${x}/${y}.png`
+};
+const TILE_CREDIT = { sat: 'Imagery © Esri, Maxar, Earthstar Geographics', map: '© OpenStreetMap contributors' };
+VS.mapLayer = () => { try { return localStorage.getItem('vs.mapLayer') === 'map' ? 'map' : 'sat'; } catch (e) { return 'sat'; } };
+const merc = (lat, lng, z) => {
+  const n = 256 * Math.pow(2, z), s = Math.sin(lat * Math.PI / 180);
+  return [(lng + 180) / 360 * n, (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n];
+};
 function boundarySVG(points, opts = {}) {
   const pts = points || [];
-  const W = 760, H = 520;
-  let body = `<rect width="${W}" height="${H}" fill="#DCD3BC"/><g stroke="#C8BB9B" stroke-width="1">${[1, 2, 3].map(i => `<path d="M0 ${i * H / 4}H${W}M${i * W / 4} 0V${H}"/>`).join('')}</g>
-    <path d="M0 ${H - 90} C 140 ${H - 130}, 260 ${H - 40}, 420 ${H - 80} S 660 ${H - 140}, ${W} ${H - 110} L${W} ${H} L0 ${H} Z" fill="#C7D3C4"/>
-    <g fill="#4F6E5C" opacity=".5"><circle cx="${W - 140}" cy="90" r="34"/><circle cx="${W - 90}" cy="140" r="28"/><circle cx="${W - 60}" cy="70" r="22"/><circle cx="80" cy="80" r="26"/></g>`;
+  const W = 760, H = 520, layer = opts.layer || VS.mapLayer();
+  // centre and zoom: fit the boundary, or show the village
+  let cLat, cLng, z;
   if (pts.length) {
     const lats = pts.map(p => p[0]), lngs = pts.map(p => p[1]);
-    const minLa = Math.min(...lats), maxLa = Math.max(...lats), minLn = Math.min(...lngs), maxLn = Math.max(...lngs);
-    const cos = Math.cos((minLa + maxLa) / 2 * Math.PI / 180);
-    const spanX = Math.max((maxLn - minLn) * cos, 0.0004), spanY = Math.max(maxLa - minLa, 0.0004);
-    const s = Math.min((W - 160) / spanX, (H - 140) / spanY);
-    const cx = (minLn + maxLn) / 2, cy = (minLa + maxLa) / 2;
-    const xy = pts.map(([la, ln]) => [W / 2 + (ln - cx) * cos * s, H / 2 - (la - cy) * s]);
+    cLat = (Math.min(...lats) + Math.max(...lats)) / 2; cLng = (Math.min(...lngs) + Math.max(...lngs)) / 2;
+    z = 19;
+    while (z > 14) {
+      const a = merc(Math.max(...lats), Math.min(...lngs), z), b = merc(Math.min(...lats), Math.max(...lngs), z);
+      if (b[0] - a[0] <= W - 220 && b[1] - a[1] <= H - 170) break;
+      z--;
+    }
+    if (pts.length < 3) z = Math.min(z, 18);
+  } else { [cLat, cLng] = opts.center || [11.3862, 76.6489]; z = 17; }
+  z = Math.min(z, layer === 'sat' ? 18 : 19);
+  const [cx, cy] = merc(cLat, cLng, z);
+  const ox = cx - W / 2, oy = cy - H / 2;
+  // tiles covering the view
+  let tiles = '';
+  for (let tx = Math.floor(ox / 256) - 1; tx <= Math.floor((ox + W) / 256) + 1; tx++) {
+    for (let ty = Math.floor(oy / 256) - 1; ty <= Math.floor((oy + H) / 256) + 1; ty++) {
+      if (ty < 0 || ty >= Math.pow(2, z)) continue;
+      tiles += `<image class="rt" data-z="${z}" data-x="${tx}" data-y="${ty}" href="${TILE[layer](z, tx, ty)}" x="${(tx * 256 - ox).toFixed(1)}" y="${(ty * 256 - oy).toFixed(1)}" width="256.6" height="256.6" preserveAspectRatio="none"/>`;
+    }
+  }
+  let body = `<rect width="${W}" height="${H}" fill="#CFC8B2"/><g class="rtiles">${tiles}</g>`;
+  if (pts.length) {
+    const xy = pts.map(([la, ln]) => { const [x, y] = merc(la, ln, z); return [+(x - ox).toFixed(1), +(y - oy).toFixed(1)]; });
     const poly = xy.map(p => p.join(',')).join(' ');
     const closed = opts.closed !== false && pts.length >= 3;
-    body += closed ? `<polygon points="${poly}" fill="#1E3B2C" fill-opacity=".16" stroke="#1E3B2C" stroke-width="3" stroke-linejoin="round"/>` : `<polyline points="${poly}" fill="none" stroke="#1E3B2C" stroke-width="3" stroke-linejoin="round"/>`;
-    body += xy.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="4.5" fill="#1E3B2C"/>`).join('');
+    body += closed
+      ? `<polygon points="${poly}" fill="#F2C46D" fill-opacity=".22" stroke="#FFFFFF" stroke-width="7" stroke-linejoin="round" stroke-opacity=".9"/><polygon points="${poly}" fill="none" stroke="#E8833A" stroke-width="3.5" stroke-linejoin="round"/>`
+      : `<polyline points="${poly}" fill="none" stroke="#FFFFFF" stroke-width="7" stroke-linejoin="round" stroke-linecap="round" stroke-opacity=".9"/><polyline points="${poly}" fill="none" stroke="#E8833A" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="${opts.live ? '0' : '8 6'}"/>`;
+    body += xy.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="4.5" fill="#FFFFFF" stroke="#B4471F" stroke-width="2"/>`).join('');
     const [lx, ly] = xy[xy.length - 1];
-    if (opts.live) body += `<circle cx="${lx}" cy="${ly}" r="20" fill="#B4471F" fill-opacity=".22"/><circle cx="${lx}" cy="${ly}" r="9" fill="#B4471F" stroke="#FBF7EE" stroke-width="3"/>`;
-    if (closed && opts.acres) body += `<text x="${W / 2}" y="${H / 2 + 10}" text-anchor="middle" font-family="Instrument Serif, Georgia, serif" font-size="34" fill="#1E3B2C">${opts.acres} acres</text>`;
+    if (opts.live) body += `<circle cx="${lx}" cy="${ly}" r="22" fill="#1A73E8" fill-opacity=".2"/><circle cx="${lx}" cy="${ly}" r="9" fill="#1A73E8" stroke="#FFFFFF" stroke-width="3"/>`;
+    if (closed && opts.acres) {
+      const mx = xy.reduce((s, p) => s + p[0], 0) / xy.length, my = xy.reduce((s, p) => s + p[1], 0) / xy.length;
+      body += `<g transform="translate(${mx.toFixed(1)},${my.toFixed(1)})"><rect x="-62" y="-20" width="124" height="40" rx="20" fill="#16301F" fill-opacity=".88"/><text y="7" text-anchor="middle" font-family="Inter, sans-serif" font-size="18" font-weight="700" fill="#FBF7EE">${opts.acres} acres</text></g>`;
+    }
   } else {
-    body += `<text x="${W / 2}" y="${H / 2}" text-anchor="middle" font-family="Inter, sans-serif" font-size="18" fill="#6B6250">Walk the edge of the field to draw the boundary</text>`;
+    body += `<g transform="translate(${W / 2},${H / 2})"><rect x="-220" y="-22" width="440" height="44" rx="22" fill="#16301F" fill-opacity=".82"/><text y="6" text-anchor="middle" font-family="Inter, sans-serif" font-size="16" fill="#FBF7EE">Walk the edge of the field to draw the boundary</text></g>`;
   }
-  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Boundary map">${body}</svg>`;
+  const mpp = 156543.03392 * Math.cos(cLat * Math.PI / 180) / Math.pow(2, z);
+  return `<svg class="rmap" data-layer="${layer}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Map of the land boundary">${body}</svg>
+    <div class="map-layers" role="group" aria-label="Map type"><button type="button" data-maplayer="sat" class="${layer === 'sat' ? 'on' : ''}">Satellite</button><button type="button" data-maplayer="map" class="${layer === 'map' ? 'on' : ''}">Map</button></div>
+    <div class="map-scale" data-mpp="${mpp.toFixed(4)}"><i></i><b></b></div>
+    <div class="map-north" aria-hidden="true"><svg viewBox="-20 -20 40 40" width="38" height="38"><path d="M0 -13L6 4L0 0L-6 4Z" fill="#B4471F"/><text y="15" text-anchor="middle" font-family="Inter, sans-serif" font-size="9" font-weight="700" fill="#1B1A15">N</text></svg></div>
+    <span class="map-credit">${TILE_CREDIT[layer]}</span>`;
 }
+// size the scale bar to what is actually visible (the map image is cropped to fit its box)
+function fitMapScale(el) {
+  const box = el.closest('.map'), svg = box && box.querySelector('svg.rmap'); if (!svg) return;
+  const r = box.getBoundingClientRect(); if (!r.width) return;
+  const k = Math.max(r.width / 760, r.height / 520);
+  const mpp = +el.dataset.mpp / k;
+  const nice = [5, 10, 20, 25, 50, 100, 200, 250, 500, 1000].find(m => m / mpp >= 60) || 1000;
+  const w = (nice / mpp).toFixed(1) + 'px', label = nice + ' m';
+  if (el.dataset.done === w) return; // already sized: never write twice (no loops)
+  el.dataset.done = w;
+  el.querySelector('i').style.width = w;
+  el.querySelector('b').textContent = label;
+}
+// size any new scale bar once, after the map is on screen
+new MutationObserver(muts => {
+  if (!muts.some(m => [...m.addedNodes].some(n => n.nodeType === 1 && (n.classList.contains('map-scale') || n.querySelector && n.querySelector('.map-scale'))))) return;
+  requestAnimationFrame(() => document.querySelectorAll('.map-scale').forEach(fitMapScale));
+}).observe(document.documentElement, { childList: true, subtree: true });
+window.addEventListener('resize', () => document.querySelectorAll('.map-scale').forEach(fitMapScale));
+// switch satellite / street map without redrawing the walk
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-maplayer]'); if (!b) return;
+  const layer = b.dataset.maplayer, box = b.closest('.map'); if (!box) return;
+  try { localStorage.setItem('vs.mapLayer', layer); } catch (x) { /* ignore */ }
+  box.querySelectorAll('image.rt').forEach(im => im.setAttribute('href', TILE[layer](im.dataset.z, im.dataset.x, im.dataset.y)));
+  box.querySelectorAll('[data-maplayer]').forEach(x => x.classList.toggle('on', x === b));
+  const cr = box.querySelector('.map-credit'); if (cr) cr.textContent = TILE_CREDIT[layer];
+});
 VS.boundarySVG = boundarySVG;
 
 function areaAcres(points) {
@@ -457,14 +522,14 @@ VS.route('/field/:id', async (app, params, id) => {
       <div class="between" style="align-items:flex-end">${title(`Field visit · <em>${esc(c.id)} ${esc(c.form.name)}</em>`, `${fmt.dt(c.fieldVisit.date)} · ${esc(c.form.village)} · with the FRC member and family`)}${pill(st.watch ? 'GPS walk in progress' : st.demo ? 'Demo walk in progress' : 'Visit open', 'terra', 'clock')}</div>
       <div class="row" style="align-items:stretch">
         <section class="card" style="flex:3 1 520px;padding:0;overflow:hidden;display:flex;flex-direction:column">
-          <div class="map" id="map">${boundarySVG(st.points, { live: Boolean(st.watch || st.demo), acres, closed: !(st.watch || st.demo) })}
+          <div class="map" id="map">${boundarySVG(st.points, { live: Boolean(st.watch || st.demo), acres, closed: !(st.watch || st.demo), center: VILLAGE_GPS[c.form.village] })}
             <span class="gps"><span style="width:8px;height:8px;border-radius:4px;background:${st.acc !== null && st.acc < 10 ? '#1E7A46' : '#8A5A12'}"></span>${st.acc !== null ? 'GPS accurate to ' + Math.round(st.acc) + ' m' : st.demo ? 'Demo walk' : 'GPS ready'}</span></div>
-          <div class="mapstats">
-            <div><span class="label">Points</span><p class="n">${st.points.length}</p></div>
-            <div><span class="label">Area</span><p class="n">${acres || '—'}${acres ? ' ac' : ''}</p></div>
-            <div style="flex:2;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <div class="mapstats mapbar">
+            <div class="ms"><span class="label">Points</span><p class="n">${st.points.length}</p></div>
+            <div class="ms"><span class="label">Area</span><p class="n">${acres || '—'}${acres ? ' ac' : ''}</p></div>
+            <div class="mact">
               ${st.watch || st.demo ? `<button class="btn primary" id="stop">${icon('stop', '#FBF7EE', 15)}Stop &amp; close boundary</button>`
-              : `<button class="btn primary" id="gps">${icon('map', '#FBF7EE', 16)}Start GPS walk</button><button class="btn ghost" id="demo">Demo walk</button>${st.points.length ? '<button class="btn ghost sm" id="clear">Clear</button>' : ''}`}
+              : `${st.points.length ? `<button class="btn ghost" id="clear">${icon('x', '#1E3B2C', 15, 2)}Clear</button>` : ''}<button class="btn ghost" id="demo">${icon('play', '#1E3B2C', 13, 2, '#1E3B2C')}Demo walk</button><button class="btn primary" id="gps">${icon('map', '#FBF7EE', 16)}Start GPS walk</button>`}
             </div>
           </div>
         </section>

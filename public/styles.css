@@ -1427,3 +1427,25 @@ button.sp-call { width: 100%; font: inherit; text-align: left; cursor: pointer; 
   .of-people { order: 3; } .of-land { order: 4; }
   .of-compass { grid-template-columns: 1fr 1fr; grid-template-areas: "n n" "w e" "s s" "mid mid"; }
 }
+
+/* ---------- real map + action bar ---------- */
+.map { background: #CFC8B2; overflow: hidden; }
+.map .gps { z-index: 2; box-shadow: 0 6px 16px -8px rgba(0,0,0,.4); }
+.map-layers { position: absolute; top: 14px; right: 14px; z-index: 2; display: flex; background: var(--card); border-radius: 18px; padding: 3px; box-shadow: 0 6px 16px -8px rgba(0,0,0,.4); }
+.map-layers button { border: 0; background: transparent; font: inherit; font-size: 12.5px; font-weight: 600; color: var(--muted); padding: 6px 12px; border-radius: 15px; cursor: pointer; }
+.map-layers button.on { background: var(--forest); color: var(--card); }
+.map-credit { position: absolute; right: 0; bottom: 0; z-index: 2; font-size: 10px; color: #333; background: rgba(255,255,255,.75); padding: 2px 6px; border-top-left-radius: 6px; }
+.mapbar { display: grid; grid-template-columns: 130px 150px minmax(0, 1fr); align-items: stretch; }
+.mapbar > div { border-left: 1px solid var(--line); padding: 14px 18px; min-width: 0; }
+.mapbar > div:first-child { border-left: 0; }
+.mapbar .mact { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.mapbar .mact .btn { height: 44px; }
+@media (max-width: 900px) {
+  .mapbar { grid-template-columns: 1fr 1fr; }
+  .mapbar .mact { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--line); justify-content: stretch; }
+  .mapbar .mact .btn { flex: 1 1 0; justify-content: center; }
+  .map-layers button { padding: 5px 10px; }
+}
+.map-scale { position: absolute; left: 14px; bottom: 14px; z-index: 2; display: flex; align-items: center; gap: 8px; background: rgba(255,255,255,.88); border-radius: 8px; padding: 6px 10px; font-size: 12px; }
+.map-scale i { display: block; height: 6px; border: 2px solid #1B1A15; border-top: 0; }
+.map-north { position: absolute; right: 14px; bottom: 26px; z-index: 2; width: 40px; height: 40px; border-radius: 20px; background: rgba(255,255,255,.9); display: flex; align-items: center; justify-content: center; }
