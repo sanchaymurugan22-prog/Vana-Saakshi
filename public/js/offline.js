@@ -92,7 +92,7 @@ function claimDetail(c) {
   return Object.assign({}, c, { stageName: store.STAGES[c.stage], days: wf.daysSince(c.stageSince), seal: v, chain, stages: store.STAGES, calls: db.calls.filter(x => x.claimId === c.id).map(stripCall) });
 }
 
-function stripCall(c) { return { id: c.id, phone: c.phone, direction: c.direction, kind: c.kind, claimId: c.claimId, summary: c.summary, durationSec: c.durationSec, at: c.at, witnessName: c.witnessName, transcript: c.transcript }; }
+function stripCall(c) { return { id: c.id, phone: c.phone, direction: c.direction, kind: c.kind, claimId: c.claimId, summary: c.summary, durationSec: c.durationSec, at: c.at, witnessName: c.witnessName, language: c.language, transcript: c.transcript }; }
 
 function publicUser(u) { return { id: u.id, name: u.name, phone: u.phone, role: u.role, area: u.area, status: u.status, officerId: u.officerId }; }
 
@@ -650,7 +650,11 @@ async function understand(kind, question, text) {
   return null;
 }
 
-function show(v) { return Array.isArray(v) ? v.join(' and ') : String(v); }
+// Reads an answer back naturally: "ragi, beans and pepper", "the forest"
+function show(v) {
+  if (Array.isArray(v)) { const l = v.map(x => String(x).toLowerCase()); return l.length > 1 ? l.slice(0, -1).join(', ') + ' and ' + l[l.length - 1] : (l[0] || ''); }
+  return String(v).replace(/^(The|A|An|My|Our)\b/, m => m.toLowerCase());
+}
 
 function reply(s, text, extra = {}) {
   return {
@@ -717,7 +721,7 @@ function hangup(callId) {
   const call = {
     id: 'C-' + s.id.slice(5), phone: s.phone, direction: s.mode === 'callback' ? 'out' : 'in',
     kind: s.kind || 'unknown', claimId: s.claimId, summary: s.summary || 'Call ended before finishing',
-    transcript: s.transcript, durationSec, at: new Date(s.startedAt).toISOString()
+    transcript: s.transcript, durationSec, at: new Date(s.startedAt).toISOString(), language: s.lang || 'en'
   };
   if (s.witness && s.kind === 'witness') call.witnessName = s.witness.name;
   db.calls.push(call);
@@ -856,7 +860,7 @@ async function onClaimConfirm(s, said) {
   }
   s.state = 'claim_submit';
   const f = s.form, n = f.neighbours;
-  return reply(s, say(s, `Here is your claim. ${f.name}${f.spouse && f.spouse !== 'None' ? ', with ' + f.spouse : ''}, family of ${f.familySize}, from ${f.village}. Farming this land for ${f.years} years, growing ${show(f.crops)}. North: ${n.north}. East: ${n.east}. South: ${n.south}. West: ${n.west}. Shall I submit it?`), { hint: 'Say yes, submit · or no' });
+  return reply(s, say(s, `Here is your claim. ${f.name}${f.spouse && f.spouse !== 'None' ? ', with ' + f.spouse : ''}, family of ${f.familySize}, from ${f.village}. Farming this land for ${f.years} years, growing ${show(f.crops)}. North: ${show(n.north)}. East: ${show(n.east)}. South: ${show(n.south)}. West: ${show(n.west)}. Shall I submit it?`), { hint: 'Say yes, submit · or no' });
 }
 
 async function onClaimSubmit(s, said) {
@@ -1285,6 +1289,8 @@ function intent(text) {
 // Pulls a likely name out of "my name is Lakshmi" / "I am Lakshmi" / "Lakshmi"
 function extractName(text) {
   let t = String(text || '').trim().replace(/[.,!?]+$/g, '');
+  // "my wife's name is Meena", "my husband is Raman", "her name is Kethi", "she is Meena"
+  t = t.replace(/^(?:(?:my|his|her|our)\s+(?:wife|husband|spouse|mother|father|son|daughter)(?:'s|s)?\s+(?:name\s+)?(?:is|was)\s+)/i, '');
   t = t.replace(/^(my name is|my name's|name is|i am|i'm|this is|it is|it's|he is|his name is|her name is|she is)\s+/i, '');
   t = t.replace(/\b(and|,).*$/i, '').trim();
   const words = t.split(/\s+/).filter(Boolean).slice(0, 3);
@@ -1311,7 +1317,8 @@ function extractCrops(text) {
     if (t.includes(c)) out.push(title(c));
   }
   if (!out.includes('Little millet') && t.includes('millet')) out.push('Millet');
-  return out;
+  // keep the order the caller said them in
+  return out.sort((a, b) => t.indexOf(a.toLowerCase()) - t.indexOf(b.toLowerCase()));
 }
 
 const RELATIVES = ['wife', 'husband', 'son', 'daughter', 'brother', 'sister', 'mother', 'father', 'uncle', 'aunt', 'nephew', 'niece', 'cousin', 'grandson', 'granddaughter', 'in-law', 'in law', 'my family', 'relative'];
@@ -1368,13 +1375,24 @@ module.exports = { areaAcres, samplePlot };
 
 },
 "./seed": function (module, exports, require) {
-// Starting data: a clean system for the Nilgiris district.
-// Only the officer accounts exist (officers get their sign-in from the admin).
-// No families, claims, calls or witness statements: every one is created by using the app.
-// Run `npm run reset` to start fresh again.
-const SEED_VERSION = 2;
+// Starting data for the Nilgiris district.
+// buildClean(): only the officer accounts (officers get their sign-in from the admin).
+// build(): the clean system plus the story so far, which tools/story.js creates by
+// running real calls through the voice engine (see lib/story-data.js).
+// Run `npm run reset` to start again from the story.
+const SEED_VERSION = 3;
 
 function build() {
+  let story = null;
+  try { story = require('./story-data'); } catch (e) { story = null; }
+  if (!story) return buildClean();
+  const db = JSON.parse(JSON.stringify(story));
+  db.meta.seed = SEED_VERSION;
+  db.sessions = {};
+  return db;
+}
+
+function buildClean() {
   const now = new Date().toISOString();
   const db = {
     meta: { nextClaim: 1001, createdAt: now, district: 'Nilgiris', seed: SEED_VERSION },
@@ -1401,7 +1419,481 @@ function build() {
   return db;
 }
 
-module.exports = { build, SEED_VERSION };
+module.exports = { build, buildClean, SEED_VERSION };
+
+},
+"./story-data": function (module, exports, require) {
+// Generated by tools/story.js. Do not edit by hand: run `node tools/story.js` again.
+module.exports = {
+ "meta": {
+  "nextClaim": 1002,
+  "createdAt": "2026-11-29T13:00:00.000Z",
+  "district": "Nilgiris",
+  "seed": 3
+ },
+ "users": [
+  {
+   "id": "U-9000000001",
+   "name": "A. Prakash",
+   "phone": "9000000001",
+   "role": "admin",
+   "officerId": "TN-DLC-0102",
+   "area": "Nilgiris district",
+   "status": "active",
+   "createdAt": "2026-11-29T13:00:00.000Z"
+  },
+  {
+   "id": "U-9000000002",
+   "name": "Ramesh",
+   "phone": "9000000002",
+   "role": "frc",
+   "officerId": "FRC-SHL-02",
+   "area": "Sholur",
+   "status": "active",
+   "createdAt": "2026-11-29T13:00:00.000Z"
+  },
+  {
+   "id": "U-9000000003",
+   "name": "K. Suresh",
+   "phone": "9000000003",
+   "role": "field",
+   "officerId": "TN-FD-2291",
+   "area": "Gudalur forest range",
+   "status": "active",
+   "createdAt": "2026-11-29T13:00:00.000Z"
+  },
+  {
+   "id": "U-9000000004",
+   "name": "R. Devi",
+   "phone": "9000000004",
+   "role": "committee",
+   "officerId": "TN-RV-0457",
+   "area": "District committee, Nilgiris",
+   "status": "active",
+   "createdAt": "2026-11-29T13:00:00.000Z"
+  },
+  {
+   "id": "U-9000000005",
+   "name": "Bellie",
+   "phone": "9000000005",
+   "role": "frc",
+   "officerId": "FRC-KTG-03",
+   "area": "Kotagiri",
+   "status": "active",
+   "createdAt": "2026-11-29T13:00:00.000Z"
+  },
+  {
+   "id": "U-9000000006",
+   "name": "M. Lakshmanan",
+   "phone": "9000000006",
+   "role": "frc",
+   "officerId": "FRC-MSG-01",
+   "area": "Masinagudi",
+   "status": "active",
+   "createdAt": "2026-11-29T13:00:00.000Z"
+  },
+  {
+   "id": "U-9843012345",
+   "name": "Sanchay",
+   "phone": "9843012345",
+   "role": "user",
+   "area": "Sholur",
+   "status": "active",
+   "createdAt": "2026-11-29T13:07:07.142Z",
+   "createdBy": "phone line"
+  }
+ ],
+ "claims": [
+  {
+   "id": "VS-1001",
+   "claimantPhone": "9843012345",
+   "type": "individual",
+   "form": {
+    "name": "Sanchay",
+    "spouse": "Meena",
+    "familySize": 4,
+    "village": "Sholur",
+    "years": 30,
+    "crops": [
+     "Ragi",
+     "Beans",
+     "Pepper"
+    ],
+    "neighbours": {
+     "north": "Maran's field",
+     "east": "The forest",
+     "south": "A small stream",
+     "west": "Rangan's coffee estate"
+    },
+    "district": "Nilgiris"
+   },
+   "filedVia": "phone",
+   "createdAt": "2026-11-29T13:07:07.142Z",
+   "stage": 2,
+   "status": "active",
+   "stageSince": "2026-11-29T13:07:07.142Z",
+   "history": [
+    {
+     "stage": 0,
+     "at": "2026-11-29T13:07:07.142Z",
+     "by": "Phone line",
+     "note": "Filed by phone"
+    },
+    {
+     "stage": 1,
+     "at": "2026-11-29T13:07:07.142Z",
+     "by": "Phone line",
+     "note": "Sent to Sholur FRC"
+    },
+    {
+     "stage": 2,
+     "at": "2026-11-29T13:07:07.142Z",
+     "by": "Phone line",
+     "note": "Waiting for witnesses"
+    }
+   ],
+   "witnesses": [],
+   "fieldVisit": {
+    "date": null,
+    "officer": null,
+    "status": "none",
+    "boundary": [],
+    "areaAcres": null,
+    "photos": [],
+    "report": "",
+    "doneAt": null
+   },
+   "gramSabha": null,
+   "decision": null
+  }
+ ],
+ "calls": [
+  {
+   "id": "C-mx1ujog05ruq",
+   "phone": "9843012345",
+   "direction": "in",
+   "kind": "claim",
+   "claimId": "VS-1001",
+   "summary": "Filed land claim VS-1001",
+   "transcript": [
+    {
+     "who": "event",
+     "text": "Incoming call · +91 9843012345 · new caller",
+     "type": "info"
+    },
+    {
+     "who": "ai",
+     "text": "Vanakkam! This is Vana Saakshi. You can speak in your own language. How can I help you today?",
+     "at": "2026-11-29T13:00:00.000Z"
+    },
+    {
+     "who": "caller",
+     "text": "Vanakkam. I want to claim my land. We have been farming in the forest for many years but we have no patta.",
+     "at": "2026-11-29T13:00:13.000Z"
+    },
+    {
+     "who": "event",
+     "text": "Understood: land claim (FRA Form A)",
+     "type": "ok"
+    },
+    {
+     "who": "ai",
+     "text": "I will help you file a land claim under the Forest Rights Act. I will ask ten short questions, and read each answer back to you. First, what is your full name?",
+     "at": "2026-11-29T13:00:13.000Z"
+    },
+    {
+     "who": "caller",
+     "text": "My name is Sanchay",
+     "at": "2026-11-29T13:00:35.357Z"
+    },
+    {
+     "who": "ai",
+     "text": "You said Sanchay. Is that right?",
+     "at": "2026-11-29T13:00:35.357Z"
+    },
+    {
+     "who": "caller",
+     "text": "Yes",
+     "at": "2026-11-29T13:00:51.642Z"
+    },
+    {
+     "who": "ai",
+     "text": "What is your husband's or wife's name? Say none if you are not married.",
+     "at": "2026-11-29T13:00:51.642Z"
+    },
+    {
+     "who": "caller",
+     "text": "My wife's name is Meena",
+     "at": "2026-11-29T13:01:12.714Z"
+    },
+    {
+     "who": "ai",
+     "text": "You said Meena. Is that right?",
+     "at": "2026-11-29T13:01:12.714Z"
+    },
+    {
+     "who": "caller",
+     "text": "Yes",
+     "at": "2026-11-29T13:01:28.857Z"
+    },
+    {
+     "who": "ai",
+     "text": "How many people are in your family?",
+     "at": "2026-11-29T13:01:28.857Z"
+    },
+    {
+     "who": "caller",
+     "text": "Four people. Me, my wife, my mother and my son.",
+     "at": "2026-11-29T13:01:44.357Z"
+    },
+    {
+     "who": "ai",
+     "text": "You said 4 people. Is that right?",
+     "at": "2026-11-29T13:01:44.357Z"
+    },
+    {
+     "who": "caller",
+     "text": "Yes",
+     "at": "2026-11-29T13:02:00.714Z"
+    },
+    {
+     "who": "ai",
+     "text": "Which village do you live in?",
+     "at": "2026-11-29T13:02:00.714Z"
+    },
+    {
+     "who": "caller",
+     "text": "Sholur",
+     "at": "2026-11-29T13:02:19.785Z"
+    },
+    {
+     "who": "ai",
+     "text": "You said Sholur. Is that right?",
+     "at": "2026-11-29T13:02:19.785Z"
+    },
+    {
+     "who": "caller",
+     "text": "Yes",
+     "at": "2026-11-29T13:02:35.999Z"
+    },
+    {
+     "who": "ai",
+     "text": "How many years has your family farmed this land?",
+     "at": "2026-11-29T13:02:35.999Z"
+    },
+    {
+     "who": "caller",
+     "text": "Twenty years",
+     "at": "2026-11-29T13:02:53.428Z"
+    },
+    {
+     "who": "ai",
+     "text": "You said 20 years. Is that right?",
+     "at": "2026-11-29T13:02:53.428Z"
+    },
+    {
+     "who": "caller",
+     "text": "No",
+     "at": "2026-11-29T13:03:08.785Z"
+    },
+    {
+     "who": "ai",
+     "text": "Okay, let us try again. How many years has your family farmed this land?",
+     "at": "2026-11-29T13:03:08.785Z"
+    },
+    {
+     "who": "caller",
+     "text": "Thirty years, from my grandfather's time",
+     "at": "2026-11-29T13:03:28.928Z"
+    },
+    {
+     "who": "ai",
+     "text": "You said 30 years. Is that right?",
+     "at": "2026-11-29T13:03:28.928Z"
+    },
+    {
+     "who": "caller",
+     "text": "Yes",
+     "at": "2026-11-29T13:03:45.285Z"
+    },
+    {
+     "who": "ai",
+     "text": "What crops do you grow on this land?",
+     "at": "2026-11-29T13:03:45.285Z"
+    },
+    {
+     "who": "caller",
+     "text": "Ragi, beans and some pepper",
+     "at": "2026-11-29T13:03:58.857Z"
+    },
+    {
+     "who": "ai",
+     "text": "You said ragi, beans and pepper. Is that right?",
+     "at": "2026-11-29T13:03:58.857Z"
+    },
+    {
+     "who": "caller",
+     "text": "Yes",
+     "at": "2026-11-29T13:04:16.214Z"
+    },
+    {
+     "who": "ai",
+     "text": "Who or what is next to your land on the north side? For example a neighbour, the forest, a road or a stream.",
+     "at": "2026-11-29T13:04:16.214Z"
+    },
+    {
+     "who": "caller",
+     "text": "Maran's field",
+     "at": "2026-11-29T13:04:38.928Z"
+    },
+    {
+     "who": "ai",
+     "text": "You said Maran's field. Is that right?",
+     "at": "2026-11-29T13:04:38.928Z"
+    },
+    {
+     "who": "caller",
+     "text": "Yes",
+     "at": "2026-11-29T13:04:55.642Z"
+    },
+    {
+     "who": "ai",
+     "text": "And on the east side?",
+     "at": "2026-11-29T13:04:55.642Z"
+    },
+    {
+     "who": "caller",
+     "text": "The forest",
+     "at": "2026-11-29T13:05:09.142Z"
+    },
+    {
+     "who": "ai",
+     "text": "You said the forest. Is that right?",
+     "at": "2026-11-29T13:05:09.142Z"
+    },
+    {
+     "who": "caller",
+     "text": "Yes",
+     "at": "2026-11-29T13:05:25.642Z"
+    },
+    {
+     "who": "ai",
+     "text": "And on the south side?",
+     "at": "2026-11-29T13:05:25.642Z"
+    },
+    {
+     "who": "caller",
+     "text": "A small stream",
+     "at": "2026-11-29T13:05:43.214Z"
+    },
+    {
+     "who": "ai",
+     "text": "You said a small stream. Is that right?",
+     "at": "2026-11-29T13:05:43.214Z"
+    },
+    {
+     "who": "caller",
+     "text": "Yes",
+     "at": "2026-11-29T13:05:59.999Z"
+    },
+    {
+     "who": "ai",
+     "text": "And on the west side?",
+     "at": "2026-11-29T13:05:59.999Z"
+    },
+    {
+     "who": "caller",
+     "text": "Rangan's coffee estate",
+     "at": "2026-11-29T13:06:16.499Z"
+    },
+    {
+     "who": "ai",
+     "text": "You said Rangan's coffee estate. Is that right?",
+     "at": "2026-11-29T13:06:16.499Z"
+    },
+    {
+     "who": "caller",
+     "text": "Yes",
+     "at": "2026-11-29T13:06:33.857Z"
+    },
+    {
+     "who": "ai",
+     "text": "Here is your claim. Sanchay, with Meena, family of 4, from Sholur. Farming this land for 30 years, growing ragi, beans and pepper. North: Maran's field. East: the forest. South: a small stream. West: Rangan's coffee estate. Shall I submit it?",
+     "at": "2026-11-29T13:06:33.857Z"
+    },
+    {
+     "who": "caller",
+     "text": "Yes, submit it",
+     "at": "2026-11-29T13:07:07.142Z"
+    },
+    {
+     "who": "event",
+     "text": "Claim VS-1001 sealed · filed to Sholur FRC · SMS sent",
+     "type": "big"
+    },
+    {
+     "who": "ai",
+     "text": "Your claim is filed. Your claim number is V S 1 0 0 1. I have sent it to you by SMS. Next, please ask two village elders to call this same number and give witness for your claim. I will call you whenever there is news. Goodbye.",
+     "at": "2026-11-29T13:07:07.142Z"
+    }
+   ],
+   "durationSec": 448,
+   "at": "2026-11-29T13:00:00.000Z",
+   "language": "ta"
+  }
+ ],
+ "callbacks": [],
+ "ledger": [
+  {
+   "index": 0,
+   "claimId": "VS-1001",
+   "type": "form",
+   "ref": null,
+   "contentHash": "3bb69b28eb6b0c260e48de452f3fc5347668bf5d4cc29ce4132906d0c7c158d4",
+   "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+   "at": "2026-11-29T13:07:07.142Z",
+   "snapshot": {
+    "id": "VS-1001",
+    "claimantPhone": "9843012345",
+    "form": {
+     "name": "Sanchay",
+     "spouse": "Meena",
+     "familySize": 4,
+     "village": "Sholur",
+     "years": 30,
+     "crops": [
+      "Ragi",
+      "Beans",
+      "Pepper"
+     ],
+     "neighbours": {
+      "north": "Maran's field",
+      "east": "The forest",
+      "south": "A small stream",
+      "west": "Rangan's coffee estate"
+     },
+     "district": "Nilgiris"
+    },
+    "filedAt": "2026-11-29T13:07:07.142Z"
+   },
+   "hash": "bd6a66d09bf52118f4f49fb093a038bc398ba8329db790c6fc1b12a50b462738"
+  }
+ ],
+ "sessions": {},
+ "audit": [],
+ "directory": [
+  "TN-FD-2291",
+  "TN-FD-3310",
+  "TN-FD-1204",
+  "TN-RV-0457",
+  "TN-RV-0611",
+  "TN-DLC-0102",
+  "FRC-SHL-02",
+  "FRC-SHL-07",
+  "FRC-KTG-03",
+  "FRC-MSG-01"
+ ]
+};
 
 },
 "./groq": function (module, exports, require) {

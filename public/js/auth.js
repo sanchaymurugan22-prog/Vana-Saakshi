@@ -71,9 +71,10 @@ VS.route('/login', (app, params) => {
       <button class="btn primary lg block" id="send">Send OTP</button>
     </form>
     <p class="small" style="margin:0;text-align:center;color:var(--muted)">New family? <a href="#/signup" style="font-weight:600">Create an account</a> · or just call <b>${VS.state.config.tollFree}</b><br>Officers: sign in with the number your district admin gave you.</p>
-    ${VS.state.config.demo ? `<details style="border-top:1px solid var(--line);padding-top:14px"><summary class="small" style="cursor:pointer;font-weight:600">Demo accounts for judges</summary>
-      <div class="chips" style="margin-top:10px">${DEMO_ACCOUNTS.map(([n, p]) => `<button type="button" class="chip" data-p="${p}">${n}</button>`).join('')}</div>
-      ${VS.local ? `<p class="small muted" style="margin:10px 0 0">Live demo: everything is saved in this browser only. <a href="#" id="resetdemo">Reset demo data</a></p>` : ''}</details>` : ''}`);
+    ${VS.state.config.demo ? `<details class="demo-acc">
+      <summary><span>${icon('key', '#1E3B2C', 16, 2)}Demo accounts for judges</span><span class="chev">${icon('chevron', '#6B6250', 16, 2)}</span></summary>
+      <div class="demo-grid">${DEMO_ACCOUNTS.map(([n, p]) => `<button type="button" class="demo-btn" data-p="${p}"><b>${n}</b><span>${p.slice(0, 5)} ${p.slice(5)}</span></button>`).join('')}</div>
+      ${VS.local ? `<div class="demo-foot"><span>Live demo · data is saved in this browser only</span><a href="#" id="resetdemo">Reset demo data</a></div>` : ''}</details>` : ''}`);
   const rd = $('#resetdemo', app);
   if (rd) rd.onclick = async e => { e.preventDefault(); if (!confirm('Reset all demo data in this browser?')) return; await api('POST', '/api/demo/reset'); VS.signOut(true); toast('Demo data reset'); };
   const phone = $('#phone', app);

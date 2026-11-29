@@ -2,7 +2,7 @@
    The same server engine would sit behind a real telephony provider (e.g. Exotel/Twilio) in Phase 2. */
 
 const PRESETS = [
-  ['Family caller', '9843012345'], ['Elder 1', '9486033120'], ['Elder 2', '9442211066'], ['New caller', '']
+  ['Sanchay · family', '9843012345'], ['Elder 1', '9486033120'], ['Elder 2', '9442211066'], ['New caller', '']
 ];
 const CLAIM_FIELDS = [
   ['name', 'Claimant'], ['spouse', 'Husband / wife'], ['familySize', 'Family size'], ['village', 'Village'], ['years', 'Years farmed'],

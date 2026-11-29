@@ -15,6 +15,7 @@ const modules = {
   './nlp': L('nlp.js'),
   './geo': L('geo.js'),
   './seed': L('seed.js'),
+  './story-data': L('story-data.js'),
   './groq': 'module.exports = { enabled: () => false, transcribe: async () => null, understand: async () => null, translate: async () => null };'
 };
 

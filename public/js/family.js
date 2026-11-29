@@ -1,5 +1,6 @@
 /* Family portal: everything done on the phone line shows up here */
 
+const langName = l => ({ ta: 'Tamil', hi: 'Hindi', te: 'Telugu', kn: 'Kannada', ml: 'Malayalam', mr: 'Marathi', bn: 'Bengali', gu: 'Gujarati', or: 'Odia' }[l] || l);
 const KIND_STYLE = {
   claim: ['in', 'forest', 'Claim call'], witness: ['users', 'green', 'Witness'], callback: ['out', 'terracotta', 'Callback'],
   emergency: ['phone', 'red', 'Emergency'], status: ['in', 'forest', 'Status'], scheme: ['scheme', 'amber', 'Schemes'],
@@ -249,7 +250,7 @@ VS.route('/calls', async (app, params) => {
           return `<li style="flex-wrap:wrap;padding:16px 0">
             ${ico(c.direction === 'out' ? 'out' : k[0], tone, 20)}
             <span style="flex:1 1 300px;min-width:0"><span style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b style="font-size:15px">${esc(callTitle(c))}</b>${pill(typeLabel, tone === 'terracotta' ? 'terra' : tone === 'forest' ? 'forest' : tone === 'neutral' ? 'neutral' : tone)}</span>
-              <span class="small muted" style="display:block;margin-top:3px">${c.claimId ? esc(c.claimId) + ' · ' : ''}${c.direction === 'out' ? 'Vana Saakshi called ' + fmt.phone(c.phone) : 'From ' + fmt.phone(c.phone)}</span></span>
+              <span class="small muted" style="display:block;margin-top:3px">${c.claimId ? esc(c.claimId) + ' · ' : ''}${c.direction === 'out' ? 'Vana Saakshi called ' + fmt.phone(c.phone) : 'From ' + fmt.phone(c.phone)}${c.language && c.language !== 'en' ? ' · Spoke in ' + langName(c.language) : ''}</span></span>
             <span class="small" style="flex:0 0 150px;color:var(--muted)">${fmt.rel(c.at)}</span>
             <button class="btn ghost sm" data-play="${c.id}">${icon('play', '#1E3B2C', 12, 2, '#1E3B2C')}${fmt.dur(c.durationSec)}</button>
             <button class="btn ghost sm" data-open="${c.id}">Read</button>
@@ -265,7 +266,7 @@ VS.route('/calls', async (app, params) => {
     $$('[data-open]', app).forEach(b => b.onclick = () => {
       const c = calls.find(x => x.id === b.dataset.open);
       modal(`<div class="between"><h2 class="h">${esc(callTitle(c))}</h2><button class="btn ghost sm" data-close>Close</button></div>
-        <p class="small muted" style="margin:0">${fmt.dt(c.at)} · ${fmt.dur(c.durationSec)} ${c.claimId ? '· ' + esc(c.claimId) : ''}</p>
+        <p class="small muted" style="margin:0">${fmt.dt(c.at)} · ${fmt.dur(c.durationSec)}${c.language && c.language !== 'en' ? ' · ' + langName(c.language) : ''} ${c.claimId ? '· ' + esc(c.claimId) : ''}</p>
         <div class="msgs" style="max-height:60vh">${(c.transcript || []).length ? c.transcript.map(t => t.who === 'ai' ? `<div class="msg-ai"><span class="b">AI</span><span class="x">${esc(t.text)}</span></div>` : t.who === 'caller' ? `<div class="msg-me">${esc(t.text)}</div>` : `<div class="ev ${t.type || ''}">${esc(t.text)}</div>`).join('') : `<p class="muted">${esc(c.summary)}</p>`}</div>`);
     });
   };

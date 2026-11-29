@@ -2,6 +2,8 @@
 process.env.PORT = 0;
 process.env.GROQ_API_KEY = '';
 const assert = require('assert');
+const seed = require('../lib/seed');
+seed.build = seed.buildClean; // the test starts from a blank system
 const store = require('../lib/store');
 store.reset();
 const { server } = require('../server');

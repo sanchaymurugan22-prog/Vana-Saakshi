@@ -55,6 +55,7 @@ const ICONS = {
   list: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',
   vote: '<path d="M4 20h16M6 20V10h12v10M9 10V6h6v4"/><path d="M10 14l2 2 3-3"/>',
   bars: '<path d="M5 20V10M10 20V4M15 20v-7M20 20v-4"/>',
+  chevron: '<path d="M6 9l6 6 6-6"/>',
   key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/>',
   speaker: '<path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/>',
   end: '<path d="M3 15c5-5 13-5 18 0l-2 3-4-1.5v-3a9 9 0 0 0-6 0v3L5 18z"/>',

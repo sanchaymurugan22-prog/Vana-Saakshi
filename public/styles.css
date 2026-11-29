@@ -734,3 +734,19 @@ body.menu-open .drawer, body.menu-open .side { transform: none; }
   .sa-msg.me .tx { max-width: 85%; }
 }
 .sa-msg .tx { white-space: pre-line; }
+
+/* ---------- Demo accounts box on the sign-in page ---------- */
+.demo-acc { border-top: 1px solid var(--line); padding-top: 14px; }
+.demo-acc summary { list-style: none; display: flex; align-items: center; justify-content: space-between; cursor: pointer; font-size: 14px; font-weight: 600; color: var(--ink); }
+.demo-acc summary::-webkit-details-marker { display: none; }
+.demo-acc summary > span:first-child { display: inline-flex; align-items: center; gap: 8px; }
+.demo-acc .chev { display: inline-flex; transition: transform .2s; }
+.demo-acc[open] .chev { transform: rotate(180deg); }
+.demo-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+.demo-btn { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--line-3); background: rgba(251,247,238,.6); font: inherit; text-align: left; cursor: pointer; color: var(--ink); transition: border-color .15s, background .15s; }
+.demo-btn:hover { border-color: var(--forest); background: var(--card); }
+.demo-btn b { font-size: 14px; font-weight: 600; }
+.demo-btn span { font-size: 12px; color: var(--label); letter-spacing: .3px; }
+.demo-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 12px; font-size: 13px; color: var(--muted); }
+.demo-foot a { font-weight: 600; white-space: nowrap; }
+@media (max-width: 600px) { .step-tag { display: none; } }
