@@ -272,58 +272,126 @@ VS.route('/calls', async (app, params) => {
   draw();
 }, { roles: ['user'] });
 
+// ---------- Saathi AI: chat like a modern AI assistant, with past chats on the left
 VS.route('/assistant', async (app, params) => {
   const u = VS.state.user;
-  const msgs = [{ who: 'ai', text: `${fmt.greet()}, ${u.name}! I'm Saathi, your assistant. Ask me anything about your land claims, field visits, schemes, health help or forest prices. You can type, or tap the mic and speak.`, at: new Date().toISOString() }];
+  const KEY = 'vs.chats.' + u.phone;
+  const load = () => { try { return JSON.parse(localStorage.getItem(KEY) || '[]'); } catch (e) { return []; } };
+  const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(chats.slice(0, 40))); } catch (e) { /* storage full */ } };
+  let chats = load();
+  let cur = null;               // current chat object or null for a new chat
   let speakOn = true, busy = false, listening = false;
-  const SUGGEST = ['When is the field visit?', 'What happened to my claim?', 'Which schemes can I get?', 'Ragi price today', 'I need a doctor'];
+  const SUGGEST = [['cal', 'When is the field visit?'], ['land', 'What happened to my claims?'], ['scheme', 'Which schemes can I get?'], ['tag', 'Ragi price today'], ['users', 'Do I need witnesses?'], ['health', 'I need a doctor']];
+
+  const group = c => { const d = (Date.now() - new Date(c.at).getTime()) / 864e5; return d < 1 && new Date(c.at).toDateString() === new Date().toDateString() ? 'Today' : d < 2 ? 'Yesterday' : d < 7 ? 'Previous 7 days' : 'Older'; };
   const bubble = m => m.who === 'ai'
-    ? `<div class="cm ai"><span class="av">${VS.botAvatar(22)}</span><div class="bb">${esc(m.text)}${m.link ? `<a href="${m.link}" class="bl">Open →</a>` : ''}<small>Saathi · ${fmt.time(m.at)}</small></div></div>`
-    : `<div class="cm me"><div class="bb">${esc(m.text)}<small>You · ${fmt.time(m.at)}</small></div></div>`;
-  app.innerHTML = VS.familyShell('Saathi AI', `
-    <section class="chat-card" aria-label="Saathi AI assistant">
-      <header class="chat-top">
-        <span class="chat-av">${VS.botAvatar(30)}</span>
-        <span class="chat-id"><b>Saathi</b><span><i class="dot"></i>AI assistant · speaks your language</span></span>
-        <button class="chat-spk" id="spk" aria-pressed="true" title="Read replies aloud">${icon('speaker', '#1E3B2C', 18)}<span>Voice on</span></button>
-      </header>
-      <div class="chat-msgs" id="msgs" aria-live="polite">${msgs.map(bubble).join('')}</div>
-      <div class="chat-sugg" id="sugg">${SUGGEST.map(q => `<button class="chip" data-q="${esc(q)}">${q}</button>`).join('')}</div>
-      <form class="chat-bar" id="f">
-        <button type="button" class="chat-mic" id="mic" aria-label="Speak" ${VS.voice.canListen() ? '' : 'disabled title="Speech is not available in this browser. Please type."'}>${icon('mic', '#FBF7EE', 20, 2)}</button>
-        <input id="q" placeholder="Type a message…" autocomplete="off" aria-label="Your message">
-        <button class="chat-send" aria-label="Send">${icon('send', '#FBF7EE', 18, 2)}</button>
-      </form>
-    </section>`, 'chat-page');
-  const box = $('#msgs', app);
-  const scroll = () => { box.scrollTop = box.scrollHeight; };
-  const add = m => { msgs.push(m); box.insertAdjacentHTML('beforeend', bubble(m)); scroll(); };
-  scroll();
-  async function ask(q) {
-    if (busy || !q.trim()) return;
-    busy = true; $('#sugg', app).classList.add('hidden');
-    add({ who: 'me', text: q.trim(), at: new Date().toISOString() });
-    box.insertAdjacentHTML('beforeend', `<div class="cm ai" id="typing"><span class="av">${VS.botAvatar(22)}</span><div class="bb typing"><i></i><i></i><i></i></div></div>`); scroll();
+    ? `<div class="sm ai"><span class="av">${VS.botAvatar(20)}</span><div class="tx">${esc(m.text)}${m.link ? ` <a href="${m.link}" class="bl">Open →</a>` : ''}</div></div>`
+    : `<div class="sm me"><div class="tx">${esc(m.text)}</div></div>`;
+  const composer = (big) => `<form class="sa-comp ${big ? 'big' : ''}" id="f">
+      <textarea id="q" rows="1" placeholder="${big ? 'Ask Saathi anything…' : 'Reply to Saathi…'}" aria-label="Message Saathi"></textarea>
+      <div class="sa-comp-row">
+        <span class="small muted">${VS.voice.canListen() ? 'Type, or tap the mic to speak' : 'Type your message'}</span>
+        <span style="display:flex;gap:8px">
+          <button type="button" class="sa-mic" id="mic" aria-label="Speak" ${VS.voice.canListen() ? '' : 'disabled'}>${icon('mic', '#FBF7EE', 19, 2)}</button>
+          <button class="sa-send" id="send" aria-label="Send" disabled>${icon('send', '#FBF7EE', 17, 2)}</button>
+        </span>
+      </div></form>`;
+
+  function sidebar() {
+    const groups = {};
+    chats.forEach(c => { (groups[group(c)] = groups[group(c)] || []).push(c); });
+    return `<button class="sa-new" id="newchat">${icon('bot', '#FBF7EE', 18, 2)}New chat</button>
+      <div class="sa-hist">${chats.length ? ['Today', 'Yesterday', 'Previous 7 days', 'Older'].filter(g => groups[g]).map(g => `<span class="sa-g">${g}</span>${groups[g].map(c => `<div class="sa-item ${cur && cur.id === c.id ? 'on' : ''}"><button data-open="${c.id}" title="${esc(c.title)}">${esc(c.title)}</button><button class="sa-del" data-del="${c.id}" aria-label="Delete chat">${icon('x', '#8A7F68', 15, 1.8)}</button></div>`).join('')}`).join('')
+        : '<p class="small muted" style="padding:4px 10px">Your chats with Saathi will appear here.</p>'}</div>
+      <div class="sa-me"><span class="avatar" style="width:34px;height:34px;font-size:17px">${esc(u.name[0])}</span><span><b>${esc(u.name)}</b><span>Chats are saved on this device</span></span></div>`;
+  }
+
+  function main() {
+    if (!cur || !cur.msgs.length) {
+      return `<div class="sa-empty">
+        <span class="sa-hero-av">${VS.botAvatar(44)}</span>
+        <h1 class="title sa-hello">${fmt.greet()}, <em>${esc(u.name)}</em></h1>
+        <p class="sa-sub">I'm <b>Saathi</b>, your assistant. How can I help you today?</p>
+        ${composer(true)}
+        <div class="sa-sugg">${SUGGEST.map(([i, q]) => `<button class="sa-chip" data-q="${esc(q)}">${icon(i, '#1E3B2C', 15, 2)}${q}</button>`).join('')}</div>
+      </div>`;
+    }
+    return `<div class="sa-thread" id="msgs" aria-live="polite"><div class="sa-col">${cur.msgs.map(bubble).join('')}</div></div>
+      <div class="sa-bottom"><div class="sa-col">${composer(false)}<p class="sa-note">Saathi can make mistakes. For decisions, your FRC member and officers have the final say.</p></div></div>`;
+  }
+
+  function draw() {
+    app.innerHTML = VS.familyShell('Saathi AI', `<div class="sa">
+      <aside class="sa-side" aria-label="Past chats">${sidebar()}</aside>
+      <div class="sa-side-bg" data-closeside></div>
+      <section class="sa-main" aria-label="Chat with Saathi">
+        <div class="sa-top">
+          <button class="sa-chats" id="openside">${icon('list', '#1E3B2C', 18, 2)}<span>Chats</span></button>
+          <span class="sa-title">${cur && cur.msgs.length ? esc(cur.title) : ''}</span>
+          <button class="chat-spk ${speakOn ? '' : 'off'}" id="spk" aria-pressed="${speakOn}" title="Read replies aloud">${icon('speaker', '#1E3B2C', 17)}<span>${speakOn ? 'Voice on' : 'Voice off'}</span></button>
+        </div>
+        ${main()}
+      </section></div>`, 'chat-page');
+    wire();
+    const m = $('#msgs', app); if (m) m.scrollTop = m.scrollHeight;
+    const q = $('#q', app); if (q && matchMedia('(min-width: 901px)').matches) q.focus();
+  }
+
+  function wire() {
+    const q = $('#q', app), send = $('#send', app);
+    if (q) {
+      const grow = () => { q.style.height = 'auto'; q.style.height = Math.min(q.scrollHeight, 180) + 'px'; send.disabled = !q.value.trim(); };
+      q.oninput = grow;
+      q.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#f', app).requestSubmit(); } };
+      $('#f', app).onsubmit = e => { e.preventDefault(); const v = q.value; q.value = ''; grow(); ask(v); };
+    }
+    $$('[data-q]', app).forEach(b => b.onclick = () => ask(b.dataset.q));
+    $('#newchat', app).onclick = () => { cur = null; app.querySelector('.sa').classList.remove('side-open'); draw(); };
+    $$('[data-open]', app).forEach(b => b.onclick = () => { cur = chats.find(c => c.id === b.dataset.open); draw(); });
+    $$('[data-del]', app).forEach(b => b.onclick = e => { e.stopPropagation(); chats = chats.filter(c => c.id !== b.dataset.del); if (cur && cur.id === b.dataset.del) cur = null; persist(); draw(); });
+    $('#openside', app).onclick = () => app.querySelector('.sa').classList.add('side-open');
+    $('[data-closeside]', app).onclick = () => app.querySelector('.sa').classList.remove('side-open');
+    $('#spk', app).onclick = () => { speakOn = !speakOn; if (!speakOn) speechSynthesis.cancel(); const b = $('#spk', app); b.classList.toggle('off', !speakOn); b.setAttribute('aria-pressed', speakOn); b.querySelector('span').textContent = speakOn ? 'Voice on' : 'Voice off'; };
+    const mic = $('#mic', app);
+    if (mic) mic.onclick = async () => {
+      if (listening) { VS.voice.stop(); return; }
+      listening = true; mic.classList.add('live'); q.placeholder = 'Listening… speak now';
+      const tx = await VS.voice.listen({ onPartial: x => { q.value = x; q.oninput(); } });
+      listening = false; mic.classList.remove('live'); q.placeholder = 'Ask Saathi anything…';
+      if (tx && tx.trim()) { q.value = ''; q.oninput(); ask(tx); }
+    };
+  }
+
+  async function ask(text) {
+    text = String(text || '').trim();
+    if (busy || !text) return;
+    busy = true;
+    if (!cur) { cur = { id: 'c' + Date.now().toString(36), title: text.length > 42 ? text.slice(0, 40) + '…' : text, at: new Date().toISOString(), msgs: [] }; chats.unshift(cur); }
+    const first = !cur.msgs.length;
+    cur.msgs.push({ who: 'me', text, at: new Date().toISOString() });
+    cur.at = new Date().toISOString();
+    chats = [cur].concat(chats.filter(c => c.id !== cur.id));
+    persist();
+    if (first) draw(); else { $('.sa-col', app).insertAdjacentHTML('beforeend', bubble(cur.msgs[cur.msgs.length - 1])); }
+    const box = $('#msgs', app), col = $('.sa-col', app);
+    col.insertAdjacentHTML('beforeend', `<div class="sm ai" id="typing"><span class="av">${VS.botAvatar(20)}</span><div class="tx typing"><i></i><i></i><i></i></div></div>`);
+    box.scrollTop = box.scrollHeight;
     try {
-      const r = await api('POST', '/api/assist', { text: q });
+      const r = await api('POST', '/api/assist', { text });
       await new Promise(res => setTimeout(res, 450));
+      const m = { who: 'ai', text: r.reply, link: r.link, at: new Date().toISOString() };
+      cur.msgs.push(m); persist();
       $('#typing', app) && $('#typing', app).remove();
-      add({ who: 'ai', text: r.reply, link: r.link, at: new Date().toISOString() });
+      col.insertAdjacentHTML('beforeend', bubble(m));
+      box.scrollTop = box.scrollHeight;
       if (speakOn) VS.voice.speak(r.reply);
+      if (first) { const side = $('.sa-side', app); if (side) { side.innerHTML = sidebar(); wire(); } }
     } catch (e) { $('#typing', app) && $('#typing', app).remove(); toast(e.message, true); }
     busy = false;
+    const q = $('#q', app); if (q && matchMedia('(min-width: 901px)').matches) q.focus();
   }
-  $('#f', app).onsubmit = e => { e.preventDefault(); const v = $('#q', app).value; $('#q', app).value = ''; ask(v); };
-  $$('[data-q]', app).forEach(b => b.onclick = () => ask(b.dataset.q));
-  $('#spk', app).onclick = () => { speakOn = !speakOn; if (!speakOn) speechSynthesis.cancel(); const b = $('#spk', app); b.setAttribute('aria-pressed', speakOn); b.querySelector('span').textContent = speakOn ? 'Voice on' : 'Voice off'; b.classList.toggle('off', !speakOn); };
-  $('#mic', app).onclick = async () => {
-    const b = $('#mic', app), inp = $('#q', app);
-    if (listening) { VS.voice.stop(); return; }
-    listening = true; b.classList.add('live'); inp.placeholder = 'Listening… speak now';
-    const t = await VS.voice.listen({ onPartial: x => { inp.value = x; } });
-    listening = false; b.classList.remove('live'); inp.placeholder = 'Type a message…';
-    if (t && t.trim()) { inp.value = ''; ask(t); }
-  };
+
   VS.cleanup = () => VS.voice.stop();
-  if (params.q) ask(params.q); else $('#q', app).focus();
+  draw();
+  if (params.q) ask(params.q);
 }, { roles: ['user'] });
