@@ -41,7 +41,9 @@ function nextUp(claims) {
       facts: [['clock', 'Deadline', '60 days from ' + fmt.short(c.decision.at)], ['mic', 'We draft it', 'From your voice'], ['users', 'Help', 'Your FRC member']] });
     else if (c.status === 'active' && c.fieldVisit.status === 'scheduled') items.push({ p: 1, k: 'Next up · field visit', big: fmt.dt(c.fieldVisit.date), d: `Officers will walk your land for ${c.id} with you.`, id: c.id, when: c.fieldVisit.date,
       facts: [['map', 'Where', 'Your land, ' + c.form.village], ['users', 'Who comes', (c.fieldVisit.officer || 'Field officer') + ' + FRC'], ['doc', 'Bring', 'No papers needed']] });
-    else if (c.status === 'active' && c.stage === 2) items.push({ p: 2, k: 'Action needed', big: `${2 - c.witnesses.length} more witness${2 - c.witnesses.length === 1 ? '' : 'es'}`, d: `Ask village elders to call and give witness for ${c.id}.`, id: c.id,
+    else if (c.status === 'active' && c.stage === 1) items.push({ p: 2, k: c.frcReturn ? 'Action needed' : 'Next up', big: c.frcReturn ? 'Correction needed' : 'FRC is checking', d: c.frcReturn ? c.frcReturn.note : `Your FRC member is checking ${c.id}. We will call you when it is accepted.`, id: c.id,
+      facts: [['users', 'Who', 'Your FRC member'], ['clock', 'Usually', 'Within a week'], ['phone', 'Then', 'We call you']] });
+    else if (c.status === 'active' && c.stage === 2 && c.witnesses.filter(w => !(w.frc && w.frc.decision === 'rejected')).length < 2) items.push({ p: 2, k: 'Action needed', big: `${2 - c.witnesses.length} more witness${2 - c.witnesses.length === 1 ? '' : 'es'}`, d: `Ask village elders to call and give witness for ${c.id}.`, id: c.id,
       facts: [['users', 'Who', 'Elders of ' + c.form.village], ['phone', 'Call', VS.state.config.tollFree], ['mic', 'They say', '"Witness for ' + c.id.slice(3) + '"']] });
     else if (c.status === 'active' && c.stage === 4) items.push({ p: 3, k: 'Next up', big: 'Gram Sabha vote', d: `${c.id} will be placed before the next village meeting.`, id: c.id,
       facts: [['vote', 'Where', c.form.village + ' Gram Sabha'], ['users', 'Needs', 'Half the village present'], ['phone', 'Date', 'We will call you']] });
@@ -62,7 +64,7 @@ VS.route('/home', async (app) => {
   const titled = claims.filter(c => c.status === 'titled').length;
   const ups = nextUp(claims);
   const up = ups[0];
-  const needAction = claims.filter(c => (c.status === 'active' && c.stage === 2) || (c.status === 'rejected' && !c.appeal));
+  const needAction = claims.filter(c => claimStatus(c).group === 'action');
   const visits = claims.filter(c => c.status === 'active' && c.fieldVisit.status === 'scheduled').sort((a, b) => a.fieldVisit.date.localeCompare(b.fieldVisit.date));
   const nextVisit = visits[0];
   const today = new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Asia/Kolkata' });
@@ -74,7 +76,7 @@ VS.route('/home', async (app) => {
 
   const stats = [
     stat('#/claim', 'land', 'forest', claims.length, claims.length === 1 ? 'Claim' : 'Claims', claims.length ? `${active.length} active${titled ? ' · ' + titled + ' title approved' : ''}` : 'Call to file your first'),
-    stat(needAction.length ? `#/claim?id=${needAction[0].id}` : '#/claim', 'flag', needAction.length ? 'terracotta' : 'green', needAction.length, 'Needs your action', needAction.length ? `${needAction[0].id} · ${needAction[0].status === 'rejected' ? 'appeal' : 'witness needed'}` : 'Nothing right now', needAction.length ? '#B4471F' : null),
+    stat(needAction.length ? `#/claim?id=${needAction[0].id}` : '#/claim', 'flag', needAction.length ? 'terracotta' : 'green', needAction.length, 'Needs your action', needAction.length ? `${needAction[0].id} · ${needAction[0].status === 'rejected' ? 'appeal' : needAction[0].stage === 1 ? 'correction' : 'witness needed'}` : 'Nothing right now', needAction.length ? '#B4471F' : null),
     stat(nextVisit ? `#/claim?id=${nextVisit.id}` : '#/claim', 'cal', 'amber', nextVisit ? fmt.short(nextVisit.fieldVisit.date) : '—', 'Next field visit', nextVisit ? `${nextVisit.id} · ${fmt.time(nextVisit.fieldVisit.date)}` : 'None scheduled'),
     stat('#/calls', 'in', 'neutral', calls.length, 'Calls saved', calls.length ? 'Last: ' + fmt.rel(calls[0].at).replace(' · ', ', ') : 'None yet')
   ].join('');
@@ -187,7 +189,13 @@ function claimStatus(c) {
   if (!c.seal.ok) return { key: 'changed', group: 'action', label: 'Record changed', tone: 'red' };
   if (c.status === 'titled') return { key: 'approved', group: 'approved', label: 'Title approved', tone: 'green' };
   if (c.status === 'rejected') return c.appeal ? { key: 'appeal', group: 'progress', label: 'Appeal sent', tone: 'amber' } : { key: 'rejected', group: 'rejected', label: 'Not accepted', tone: 'red' };
-  if (c.stage === 2) { const n = Math.max(0, 2 - c.witnesses.length); return { key: 'action', group: 'action', label: `Needs ${n} witness${n === 1 ? '' : 'es'}`, tone: 'terra' }; }
+  if (c.stage === 1) return c.frcReturn ? { key: 'action', group: 'action', label: 'Correction needed', tone: 'terra' } : { key: 'progress', group: 'progress', label: 'FRC checking', tone: 'forest' };
+  if (c.stage === 2) {
+    const ok = c.witnesses.filter(w => w.frc && w.frc.decision === 'accepted').length, wait = c.witnesses.filter(w => !w.frc).length;
+    const n = Math.max(0, 2 - ok - wait);
+    if (!n) return { key: 'progress', group: 'progress', label: 'FRC checking witnesses', tone: 'forest' };
+    return { key: 'action', group: 'action', label: `Needs ${n} witness${n === 1 ? '' : 'es'}`, tone: 'terra' };
+  }
   if (c.stage === 3 && c.fieldVisit.status === 'scheduled') return { key: 'action', group: 'action', label: 'Field visit ' + fmt.short(c.fieldVisit.date), tone: 'terra' };
   return { key: 'progress', group: 'progress', label: 'In progress', tone: 'forest' };
 }
@@ -195,7 +203,8 @@ function claimNext(c) {
   if (!c.seal.ok) return 'The record was changed after sealing. Your FRC member has been told.';
   if (c.status === 'titled') return 'Collect your land title at the next Gram Sabha.';
   if (c.status === 'rejected') return c.appeal ? 'Your appeal is with the committee.' : 'You can appeal within 60 days. We draft it for you.';
-  if (c.stage === 2) { const n = Math.max(0, 2 - c.witnesses.length); return `Ask ${n} village elder${n === 1 ? '' : 's'} to call ${VS.state.config.tollFree} and give witness.`; }
+  if (c.stage === 1) return c.frcReturn ? `Correction needed: ${c.frcReturn.note}` : 'Your FRC member is checking your claim. We will call you when it is accepted.';
+  if (c.stage === 2) { const ok = c.witnesses.filter(w => w.frc && w.frc.decision === 'accepted').length, wait = c.witnesses.filter(w => !w.frc).length, n = Math.max(0, 2 - ok - wait); return n ? `Ask ${n} village elder${n === 1 ? '' : 's'} to call ${VS.state.config.tollFree} and give witness.` : 'Your FRC member is checking the witness statements.'; }
   if (c.stage === 3 && c.fieldVisit.status === 'scheduled') return `Be at your land on ${fmt.dt(c.fieldVisit.date)}.`;
   if (c.stage === 3) return 'Officers will fix a date to visit your land. We will call you.';
   return c.statusText || 'We will call you when there is news.';
@@ -337,7 +346,7 @@ VS.route('/claim', async (app, params) => {
       <div class="cp-stats">
         <div><b>${c.status === 'titled' ? '8/8' : c.stage + 1 + '/8'}</b><span>${c.status === 'titled' ? 'Complete' : 'Step · ' + esc(c.stageName)}</span></div>
         <div><b>${rec.stats.days}</b><span>Day${rec.stats.days === 1 ? '' : 's'} since filing</span></div>
-        <div><b>${rec.stats.witnesses}/2</b><span>Witnesses</span></div>
+        <div><b>${c.witnesses.filter(w => w.frc && w.frc.decision === 'accepted').length}/2</b><span>Witnesses confirmed</span></div>
         <div><b>${rec.stats.calls}</b><span>Call${rec.stats.calls === 1 ? '' : 's'} on record</span></div>
         <div><b>${rec.stats.sealed}</b><span>Sealed records</span></div>
       </div>
@@ -359,8 +368,8 @@ VS.route('/claim', async (app, params) => {
         </section>
         <section class="card cp-wit" aria-label="Witness statements">
           <div class="between"><span class="label">Witness statements · ${c.witnesses.length} of 2</span><span class="small muted">${c.witnesses.length >= 2 ? 'Officers re-check them during the visit' : `Ask elders to call ${VS.state.config.tollFree}`}</span></div>
-          ${c.witnesses.length ? `<ul class="list">${c.witnesses.map(w => `<li><button class="playbtn" data-w="${w.id}" aria-label="Hear ${esc(w.name)}'s statement">${icon('play', '#FBF7EE', 13, 2, '#FBF7EE')}</button><span style="flex-grow:1"><b style="display:block;font-size:15px">Elder ${esc(w.name)}${w.age ? ', ' + esc(w.age) : ''}</b><span class="small muted">${esc(w.relation || '')} · ${fmt.date(w.at)}</span></span>${pill(w.score + '/' + w.total + ' match', w.score >= 4 ? 'green' : 'amber')}${w.inPerson === 'confirmed' ? pill('Confirmed in person', 'green', 'check') : ''}</li>`).join('')}</ul>`
-          : `<div class="wit-empty">${[0, 1].map(k => `<div><span class="wit-slot">${icon('users', '#B9AE96', 20, 2)}</span><span><b>Witness ${k + 1}</b><span>Waiting for an elder to call</span></span></div>`).join('')}</div>`}
+          ${c.witnesses.length ? `<ul class="list">${c.witnesses.map(w => `<li><button class="playbtn" data-w="${w.id}" aria-label="Hear ${esc(w.name)}'s statement">${icon('play', '#FBF7EE', 13, 2, '#FBF7EE')}</button><span style="flex-grow:1"><b style="display:block;font-size:15px">Elder ${esc(w.name)}${w.age ? ', ' + esc(w.age) : ''}</b><span class="small muted">${esc(w.relation || '')} · ${fmt.date(w.at)}</span></span>${w.frc ? (w.frc.decision === 'accepted' ? pill('Confirmed by FRC', 'green', 'check') : pill('Not accepted', 'red', 'x')) : pill('FRC checking', 'neutral', 'clock')}${w.inPerson === 'confirmed' ? pill('Confirmed in person', 'green', 'check') : ''}</li>`).join('')}</ul>`
+          : `<div class="wit-empty">${[0, 1].map(k => `<div><span class="wit-slot">${icon('users', '#B9AE96', 20, 2)}</span><span><b>Witness ${k + 1}</b><span>${c.stage < 2 ? 'After the FRC accepts your claim' : 'Waiting for an elder to call'}</span></span></div>`).join('')}</div>`}
         </section>
       </div>
       <div class="cp-col c">

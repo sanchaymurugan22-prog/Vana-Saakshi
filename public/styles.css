@@ -1289,3 +1289,18 @@ button.sp-call { width: 100%; font: inherit; text-align: left; cursor: pointer; 
   .ow-t tr { display: block; border-top: 1px dashed var(--line); padding: 6px 0; }
   .ow-t td { border: 0; }
 }
+
+/* ---------- FRC decisions ---------- */
+.frc-rev { border: 2px solid #EBC2AC; background: linear-gradient(170deg, #FFF8F2, var(--card)); display: flex; flex-direction: column; gap: 8px; }
+.frc-checks { list-style: none; margin: 4px 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.frc-checks li { display: flex; gap: 10px; align-items: center; padding: 10px 12px; border-radius: 12px; background: var(--green-bg); font-size: 14px; }
+.frc-checks li.no { background: var(--red-bg); }
+.frc-btns { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; margin: 6px 0 2px; }
+.ow-act { display: flex; align-items: center; gap: 8px; margin-top: 12px; padding: 12px 14px; border-radius: 12px; background: var(--terra-bg); flex-wrap: wrap; }
+.ow-act span { flex-grow: 1; font-size: 13.5px; font-weight: 600; color: var(--terra); }
+.ow-dec { display: flex; align-items: center; gap: 10px; margin-top: 12px; padding: 10px 14px; border-radius: 12px; font-size: 13.5px; }
+.ow-dec span { flex-grow: 1; }
+.ow-dec.accepted { background: var(--green-bg); color: var(--green); }
+.ow-dec.rejected { background: var(--red-bg); color: var(--red); }
+.ow-dec.wait { background: var(--amber-bg); color: var(--amber); }
+@media (max-width: 900px) { .frc-rev { order: 2; } .frc-btns .btn { flex: 1 1 0; } .ow-act .btn { flex: 1 1 0; } }

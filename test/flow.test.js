@@ -49,8 +49,19 @@ async function login(phone) {
   let c = store.findClaim(claimId);
   assert.deepStrictEqual(c.form.crops, ['Ragi', 'Little millet']);
   assert.strictEqual(c.form.years, 40);
-  assert.strictEqual(c.stage, 2);
+  assert.strictEqual(c.stage, 1);
   console.log('✓ claim filed by phone:', claimId, c.form);
+
+  // 1b. A witness who calls too early is told to wait for the FRC check
+  const early = await call('9486033120', ['I want to give witness for a land claim', claimId.slice(3)]);
+  assert.ok(/still being checked/.test(early.log.join(' ')), 'early witness told to wait');
+  assert.strictEqual(store.findClaim(claimId).witnesses.length, 0);
+
+  // 1c. FRC member checks the claim and accepts it -> step 2 done
+  const frc = await login('9000000002');
+  await api('POST', `/api/claims/${claimId}/frc-review`, { decision: 'accept', note: 'Form complete' }, frc);
+  assert.strictEqual(store.findClaim(claimId).stage, 2);
+  console.log('✓ FRC accepted the claim');
 
   // 2. Two witnesses call
   const w1 = await call('9486033120', ['I want to give witness for a land claim', claimId.slice(3), 'Maadhan', '71', 'Sholur', 'My field is next to hers', 'Ragi and some millet', 'From her father in law time, more than 35 years', 'Forest, and my own field', 'Chinnan', 'A small stream', 'No, only a stone wall']);
@@ -59,7 +70,15 @@ async function login(phone) {
   if (c.witnesses.length !== 2) { console.log(w1.log.join('\n'), '\n---\n', w2.log.join('\n')); }
   assert.strictEqual(c.witnesses.length, 2);
   console.log('✓ witnesses:', c.witnesses.map(w => `${w.name} ${w.score}/${w.total} flags=${w.flags.length}`).join(', '));
+  assert.strictEqual(c.stage, 2, 'witnesses alone do not finish the step');
+  // FRC member confirms both statements -> step 3 done
+  await api('POST', `/api/claims/${claimId}/witness/${c.witnesses[0].id}/review`, { decision: 'accept' }, frc);
+  assert.strictEqual(store.findClaim(claimId).stage, 2);
+  await api('POST', `/api/claims/${claimId}/witness/${c.witnesses[1].id}/review`, { decision: 'accept' }, frc);
+  c = store.findClaim(claimId);
   assert.strictEqual(c.stage, 3);
+  assert.ok(require('../lib/ledger').verifyClaim(store.db, c).ok, 'FRC decisions sealed and verified');
+  console.log('✓ FRC confirmed both witnesses');
 
   // 3. Family portal shows everything
   const fam = await login(LAKSHMI);
@@ -89,7 +108,7 @@ async function login(phone) {
   console.log('✓ field report:', c.fieldVisit.areaAcres, 'acres');
 
   // 6. FRC records Gram Sabha (quorum check), then committees decide
-  const frc = await login('9000000002');
+  // (FRC member already signed in above)
   await assert.rejects(api('POST', `/api/claims/${claimId}/gramsabha`, { decision: 'approved', present: 50, women: 10 }, frc), /Quorum/);
   await api('POST', `/api/claims/${claimId}/gramsabha`, { decision: 'approved', present: 50, women: 20 }, frc);
   const com = await login('9000000004');

@@ -76,7 +76,7 @@ function claimSummary(c) {
   return {
     id: c.id, name: c.form.name, village: c.form.village, phone: c.claimantPhone, stage: c.stage, stageName: store.STAGES[c.stage],
     status: c.status, stageSince: c.stageSince, days: wf.daysSince(c.stageSince), filedVia: c.filedVia, createdAt: c.createdAt,
-    witnesses: c.witnesses.map(w => ({ id: w.id, name: w.name, score: w.score, total: w.total, flags: w.flags || [], inPerson: w.inPerson })),
+    witnesses: c.witnesses.map(w => ({ id: w.id, name: w.name, score: w.score, total: w.total, flags: w.flags || [], inPerson: w.inPerson, frc: w.frc || null })), frcReturn: c.frcReturn || null,
     visit: { status: c.fieldVisit.status, date: c.fieldVisit.date, areaAcres: c.fieldVisit.areaAcres },
     sealOk: v.ok, familySize: c.form.familySize, decision: c.decision
   };
@@ -319,6 +319,27 @@ route('GET', '/api/claims/:id/record', async (req, url, p) => {
 route('GET', '/api/claims/:id', async (req, url, p) => {
   auth(req, OFFICER_ROLES);
   const c = store.findClaim(p.id) || fail(404, 'Claim not found');
+  return { claim: claimDetail(c) };
+});
+
+// FRC member: accept the claim (step 2), or send it back for a correction
+route('POST', '/api/claims/:id/frc-review', async (req, url, p) => {
+  const u = auth(req, ['frc']);
+  const c = store.findClaim(p.id) || fail(404, 'Claim not found');
+  if (!nlp.similar(c.form.village, u.area)) fail(403, 'This claim is not in your village');
+  try { wf.frcReview(c, { decision: req.body.decision, note: String(req.body.note || '').trim(), by: u.name }); } catch (e) { fail(400, e.message); }
+  audit(u, req.body.decision === 'accept' ? 'Accepted claim' : 'Sent claim back', c.id, req.body.note || '');
+  return { claim: claimDetail(c) };
+});
+
+// FRC member: confirm or reject one witness statement (step 3 ends at two confirmed)
+route('POST', '/api/claims/:id/witness/:wid/review', async (req, url, p) => {
+  const u = auth(req, ['frc']);
+  const c = store.findClaim(p.id) || fail(404, 'Claim not found');
+  if (!nlp.similar(c.form.village, u.area)) fail(403, 'This claim is not in your village');
+  let w;
+  try { w = wf.reviewWitness(c, p.wid, { decision: req.body.decision, note: String(req.body.note || '').trim(), by: u.name }); } catch (e) { fail(400, e.message); }
+  audit(u, req.body.decision === 'accept' ? 'Confirmed witness' : 'Rejected witness', c.id, w.name + (req.body.note ? ' · ' + req.body.note : ''));
   return { claim: claimDetail(c) };
 });
 
@@ -572,6 +593,10 @@ function sealedContent(claim, type, ref) {
   if (type === 'witness') {
     const w = (claim.witnesses || []).find(x => x.id === ref);
     return w ? { name: w.name, phone: w.phone, age: w.age, village: w.village, relation: w.relation, answers: w.answers, at: w.at } : null;
+  }
+  if (type === 'frc-check') {
+    const c = (claim.frcChecks || []).find(x => x.id === ref);
+    return c ? { kind: c.kind, ref: c.ref || null, decision: c.decision, by: c.by, note: c.note, at: c.at } : null;
   }
   if (type === 'field-report') {
     const f = claim.fieldVisit || {};
@@ -1007,7 +1032,7 @@ async function onClaimSubmit(s, said) {
   s.claimId = claim.id;
   s.summary = 'Filed land claim ' + claim.id;
   event(s, `Claim ${claim.id} sealed · filed to ${claim.form.village} FRC · SMS sent`, 'big');
-  return end(s, `Your claim is filed. Your claim number is ${wf.spellId(claim.id)}. I have sent it to you by SMS. Next, please ask two village elders to call this same number and give witness for your claim. I will call you whenever there is news. Goodbye.`);
+  return end(s, `Your claim is filed. Your claim number is ${wf.spellId(claim.id)}. I have sent it to you by SMS. Your Forest Rights Committee member will now check your claim. I will call you as soon as it is accepted, and tell you what to do next. Goodbye.`);
 }
 
 // ---------- witness
@@ -1027,6 +1052,14 @@ async function onWitnessClaim(s, said) {
     return reply(s, say(s, 'I could not find that claim number. Please type the four numbers on your keypad, then press hash.'), { expect: 'digits', hint: 'Type the claim number, then #' });
   }
   s.misses = 0;
+  if (claim.status === 'active' && claim.stage < 2) {
+    event(s, `Claim ${claim.id} is still being checked by the FRC · witness not taken yet`, 'warn');
+    return end(s, `Thank you for calling. Claim ${wf.spellId(claim.id)} is still being checked by the Forest Rights Committee. Please call again after the family tells you it has been accepted.`);
+  }
+  if (claim.status !== 'active' || claim.stage > 2) {
+    event(s, `Claim ${claim.id} already has its witnesses`, 'info');
+    return end(s, `Thank you for calling. Claim ${wf.spellId(claim.id)} already has its witness statements, so no more are needed.`);
+  }
   s.claimId = claim.id;
   s.witness = { name: null, age: null, village: null, relation: null, phone: s.phone, answers: [], extra: '' };
   s.state = 'w_profile'; s.step = 0;
@@ -1189,9 +1222,9 @@ function createClaim({ phone, form, via, by }) {
     gramSabha: null, decision: null
   };
   claim.history.push({ stage: 0, at: now(), by: by || 'Phone line', note: via === 'frc' ? 'Filed by FRC member for the family' : 'Filed by phone' });
-  claim.history.push({ stage: 1, at: now(), by: 'Phone line', note: 'Sent to ' + village + ' FRC' });
-  claim.history.push({ stage: 2, at: now(), by: 'Phone line', note: 'Waiting for witnesses' });
-  claim.stage = 2;
+  claim.history.push({ stage: 1, at: now(), by: 'Phone line', note: 'Sent to ' + village + ' FRC · waiting for the FRC member to check it' });
+  claim.stage = 1;
+  claim.frcChecks = [];
   db.claims.push(claim);
   ensureUser(phone, form.name, village);
   ledger.seal(db, claim, 'form');
@@ -1252,13 +1285,68 @@ function addWitness(claim, w) {
   w.id = store.uid('W');
   w.at = now();
   w.inPerson = null;
+  w.frc = null; // the FRC member confirms or rejects each statement
   claim.witnesses.push(w);
   scoreWitness(claim, w);
   ledger.seal(db, claim, 'witness', w.id);
-  const good = claim.witnesses.length;
-  if (claim.stage === 2 && good >= 2 && claim.status === 'active') {
-    advance(claim, 3, 'Phone line', good + ' witnesses recorded');
-    notify(claim, `Vanakkam ${claim.form.name}. This is Vana Saakshi about your land claim ${spellId(claim.id)}. ${good} village elders have given witness for you. Next, officers will fix a date to visit your land. I will call you with the date.`, 'Witnesses complete');
+  store.save();
+  return w;
+}
+
+// ---------- The FRC member's decisions. Each one is sealed in the ledger.
+function frcName(claim) {
+  const u = store.db.users.find(x => x.role === 'frc' && x.area === claim.form.village);
+  return u ? u.name : 'your FRC member';
+}
+function frcCheck(claim, check) {
+  claim.frcChecks = claim.frcChecks || [];
+  check.id = store.uid('FC');
+  check.at = now();
+  claim.frcChecks.push(check);
+  ledger.seal(store.db, claim, 'frc-check', check.id);
+  return check;
+}
+const acceptedWitnesses = claim => claim.witnesses.filter(w => w.frc && w.frc.decision === 'accepted');
+const pendingWitnesses = claim => claim.witnesses.filter(w => !w.frc);
+
+// Step 2: the FRC member checks the claim and accepts it, or sends it back for a correction
+function frcReview(claim, { decision, note, by }) {
+  if (claim.status !== 'active' || claim.stage !== 1) throw new Error('This claim is not waiting for the FRC check');
+  if (decision === 'accept') {
+    frcCheck(claim, { kind: 'claim', decision: 'accepted', by, note: note || '' });
+    claim.frcReturn = null;
+    advance(claim, 2, by, 'Checked and accepted by FRC member ' + by + (note ? ' · ' + note : ''));
+    notify(claim, `Vanakkam ${claim.form.name}. This is Vana Saakshi about your land claim ${spellId(claim.id)}. Your FRC member ${by} checked your claim and accepted it. Next, please ask two village elders who know your land to call this same number and say: witness for claim ${spellId(claim.id).replace('V S ', '')}. I will call you when they have given witness.`, 'Claim accepted by FRC');
+  } else {
+    if (!note) throw new Error('Please say what needs to be corrected');
+    frcCheck(claim, { kind: 'claim', decision: 'returned', by, note });
+    claim.frcReturn = { note, by, at: now() };
+    claim.history.push({ stage: 1, at: now(), by, note: 'Sent back for correction: ' + note });
+    notify(claim, `Vanakkam ${claim.form.name}. Your FRC member ${by} checked your land claim ${spellId(claim.id)} and needs one correction: ${note}. Please call ${by} or this number to correct it.`, 'Correction needed');
+  }
+  store.save();
+  return claim;
+}
+
+// Step 3: the FRC member confirms or rejects each witness statement.
+// The step is done when two statements are confirmed.
+function reviewWitness(claim, wid, { decision, note, by }) {
+  if (claim.status !== 'active' || claim.stage !== 2) throw new Error('This claim is not at the witness step');
+  const w = claim.witnesses.find(x => x.id === wid);
+  if (!w) throw new Error('Witness not found');
+  if (w.frc) throw new Error('This statement has already been reviewed');
+  if (decision !== 'accept' && !note) throw new Error('Please give a reason');
+  w.frc = { decision: decision === 'accept' ? 'accepted' : 'rejected', by, note: note || '', at: now() };
+  frcCheck(claim, { kind: 'witness', ref: w.id, witness: w.name, decision: w.frc.decision, by, note: note || '' });
+  const ok = acceptedWitnesses(claim);
+  if (decision !== 'accept') {
+    claim.history.push({ stage: 2, at: now(), by, note: `Witness ${w.name} not accepted: ${note}` });
+    notify(claim, `Vanakkam ${claim.form.name}. Your FRC member ${by} could not accept the witness statement from ${w.name}. The reason is: ${note}. Please ask another village elder to call this number and give witness for claim ${spellId(claim.id).replace('V S ', '')}.`, 'Witness not accepted');
+  } else if (ok.length >= 2) {
+    advance(claim, 3, by, `${ok.length} witnesses confirmed by FRC member ${by}`);
+    notify(claim, `Vanakkam ${claim.form.name}. This is Vana Saakshi about your land claim ${spellId(claim.id)}. Your FRC member ${by} has confirmed the statements of ${ok.map(x => x.name).join(' and ')}. Next, officers will fix a date to visit your land. I will call you with the date.`, 'Witnesses confirmed');
+  } else {
+    claim.history.push({ stage: 2, at: now(), by, note: `Witness ${w.name} confirmed · ${ok.length} of 2` });
   }
   store.save();
   return w;
@@ -1338,7 +1426,11 @@ function statusMessage(claim) {
   if (claim.status === 'titled') return `Your claim ${id} is approved. Your land title will be given at the next Gram Sabha.`;
   const d = daysSince(claim.stageSince);
   switch (claim.stage) {
-    case 2: return `Your claim ${id} has ${claim.witnesses.length} of 2 witness statements. Please ask two village elders to call this number and give witness for claim ${id}.`;
+    case 1: return claim.frcReturn
+      ? `Your FRC member checked claim ${id} and needs one correction: ${claim.frcReturn.note}. Please call your FRC member to correct it.`
+      : `Your claim ${id} is with your Forest Rights Committee member, who is checking it now. I will call you as soon as it is accepted.`;
+    case 2: if (pendingWitnesses(claim).length && claim.witnesses.length >= 2) return `${claim.witnesses.length} elders have given witness for claim ${id}. Your FRC member is checking their statements now.`;
+      return `Your claim ${id} has ${claim.witnesses.length} of 2 witness statements. Please ask two village elders to call this number and give witness for claim ${id}.`;
     case 3: return claim.fieldVisit.status === 'scheduled'
       ? `Witnesses are done. Officers will visit your land on ${speakDate(claim.fieldVisit.date)}. Please be at your land.`
       : `Witnesses are done. Officers will fix a date to visit your land soon. I will call you with the date.`;
@@ -1349,7 +1441,7 @@ function statusMessage(claim) {
   }
 }
 
-module.exports = { createClaim, addWitness, scoreWitness, scheduleVisit, submitFieldReport, recordGramSabha, committeeDecision, statusMessage, notify, ensureUser, speakDate, spellId, daysSince, KNOWN_VILLAGES };
+module.exports = { createClaim, addWitness, frcReview, reviewWitness, acceptedWitnesses, pendingWitnesses, scoreWitness, scheduleVisit, submitFieldReport, recordGramSabha, committeeDecision, statusMessage, notify, ensureUser, speakDate, spellId, daysSince, KNOWN_VILLAGES };
 
 },
 "./nlp": function (module, exports, require) {
@@ -1515,7 +1607,7 @@ module.exports = { areaAcres, samplePlot };
 // build(): the clean system plus the story so far, which tools/story.js creates by
 // running real calls through the voice engine (see lib/story-data.js).
 // Run `npm run reset` to start again from the story.
-const SEED_VERSION = 4;
+const SEED_VERSION = 5;
 
 function build() {
   let story = null;
@@ -1706,12 +1798,14 @@ function callsOf(db, claim) {
   });
 }
 
-const SEAL_NAMES = { form: 'Claim form', witness: 'Witness statement', 'field-report': 'Field report' };
+const SEAL_NAMES = { form: 'Claim form', witness: 'Witness statement', 'field-report': 'Field report', 'frc-check': 'FRC decision' };
 function sealsOf(db, claim) {
   return db.ledger.filter(e => e.claimId === claim.id).map(e => {
     const w = e.type === 'witness' ? claim.witnesses.find(x => x.id === e.ref) : null;
-    return { block: e.index, type: e.type, name: SEAL_NAMES[e.type] + (w ? ' · ' + w.name : ''), at: e.at, contentHash: e.contentHash, hash: e.hash,
-      stage: e.type === 'form' ? 0 : e.type === 'witness' ? 2 : 3 };
+    const fc = e.type === 'frc-check' ? (claim.frcChecks || []).find(x => x.id === e.ref) : null;
+    const name = fc ? (fc.kind === 'claim' ? (fc.decision === 'accepted' ? 'FRC accepted the claim' : 'FRC asked for a correction') : `FRC ${fc.decision === 'accepted' ? 'confirmed' : 'rejected'} witness · ${fc.witness}`) : SEAL_NAMES[e.type] + (w ? ' · ' + w.name : '');
+    return { block: e.index, type: e.type, name, at: e.at, contentHash: e.contentHash, hash: e.hash,
+      stage: e.type === 'form' ? 0 : e.type === 'witness' ? 2 : fc ? (fc.kind === 'claim' ? 1 : 2) : 3 };
   });
 }
 
@@ -1737,14 +1831,36 @@ function steps(db, claim, calls, seals) {
         'The form was sealed in the ledger the moment it was filed', 'Claim number sent by SMS'];
       if (filing) s.points.splice(0, 0, `Call lasted ${fmtDur(filing.durationSec)}`);
     } else if (i === 1) {
-      s.summary = st === 'upcoming' ? 'The claim will go to the village Forest Rights Committee.' : `The claim went straight to the ${f.village} Forest Rights Committee${frc ? `, where ${frc} is the FRC member` : ''}. The committee sees every claim from the phone line on its screen the moment it is filed.`;
-      if (h) s.points = [`Received by ${f.village} FRC on ${fmtDate(h.at)}`, 'Asked for two village elders to give witness'];
+      const checks = (claim.frcChecks || []).filter(x => x.kind === 'claim');
+      const acc = checks.find(x => x.decision === 'accepted');
+      const ret = checks.filter(x => x.decision === 'returned');
+      const who = frc ? `${frc}, the FRC member` : 'The FRC member';
+      if (acc) {
+        s.at = acc.at; s.by = acc.by;
+        s.summary = `${who} for ${f.village} checked the claim form (the family, the land, the years and the boundaries) and accepted it on ${fmtWhen(acc.at)}.`;
+        s.points = [ret.length ? `First sent back for a correction: ${ret[0].note}` : null, acc.note ? 'FRC note: ' + acc.note : null, 'The decision was sealed in the ledger', `${name} was called and asked to bring two village elders as witnesses`].filter(Boolean);
+      } else if (st === 'current') {
+        s.summary = ret.length
+          ? `${who} checked the claim on ${fmtDate(ret[ret.length - 1].at)} and sent it back for a correction: "${ret[ret.length - 1].note}".`
+          : `The claim is with the ${f.village} Forest Rights Committee. ${who} is checking the form: the family, the land, the years and the boundaries.`;
+        s.points = [`Received by ${f.village} FRC on ${fmtDate(claim.createdAt)}`];
+        s.next = ret.length ? `Call ${frc || 'your FRC member'} or ${TOLL_FREE} to make the correction.` : `${frc || 'Your FRC member'} will check the claim. Vana Saakshi will call you as soon as it is accepted.`;
+      } else s.summary = 'The village Forest Rights Committee checks the claim and accepts it.';
     } else if (i === 2) {
-      if (claim.witnesses.length) {
-        s.summary = `${claim.witnesses.length} village elder${claim.witnesses.length > 1 ? 's' : ''} gave witness by phone. Each was told only whose land it was and where, never the answers, and their answers were compared with the claim.`;
-        s.points = claim.witnesses.map(w => `${w.name}${w.age ? ', ' + w.age : ''} (${w.relation || 'elder'}): ${w.score} of ${w.total} answers match${w.flags && w.flags.length ? ' · flagged: ' + w.flags.join('; ') : ''}`);
-      } else s.summary = st === 'upcoming' ? 'Two village elders will call and give witness.' : `Waiting for ${need} village elder${need === 1 ? '' : 's'} to call ${TOLL_FREE} and give witness for ${claim.id}. No witness has called yet.`;
-      if (st === 'current') s.next = `Ask ${need} elder${need === 1 ? '' : 's'} who know${need === 1 ? 's' : ''} your land to call ${TOLL_FREE} and say "witness for ${claim.id.slice(3)}".`;
+      const ok = claim.witnesses.filter(w => w.frc && w.frc.decision === 'accepted');
+      const wait = claim.witnesses.filter(w => !w.frc);
+      const decided = claim.history.find(h => h.stage === 3);
+      const wl = w => `${w.name}${w.age ? ', ' + w.age : ''} (${w.relation || 'elder'}): ${w.score} of ${w.total} answers match · ${w.frc ? (w.frc.decision === 'accepted' ? 'confirmed by FRC' : 'not accepted by FRC: ' + w.frc.note) : 'waiting for FRC check'}`;
+      if (st === 'done' && decided) {
+        s.summary = `${ok.length} village elders gave witness by phone, and ${frc || 'the FRC member'} confirmed their statements on ${fmtWhen(decided.at)}. Each elder was told only whose land it was and where, never the answers.`;
+      } else if (st === 'current') {
+        const need = Math.max(0, 2 - ok.length - wait.length);
+        s.summary = claim.witnesses.length
+          ? `${claim.witnesses.length} elder${claim.witnesses.length > 1 ? 's have' : ' has'} given witness by phone. ${ok.length} confirmed by the FRC member${wait.length ? `, ${wait.length} waiting for the FRC member to check` : ''}.`
+          : `The FRC accepted the claim. Now 2 village elders need to call ${TOLL_FREE} and give witness for ${claim.id}. No witness has called yet.`;
+        s.next = need ? `Ask ${need} elder${need === 1 ? '' : 's'} who know${need === 1 ? 's' : ''} your land to call ${TOLL_FREE} and say "witness for ${claim.id.slice(3)}".` : `${frc || 'Your FRC member'} is checking the witness statements. Vana Saakshi will call you when they are confirmed.`;
+      } else s.summary = 'Two village elders call and give witness. The FRC member checks and confirms each statement.';
+      s.points = claim.witnesses.map(wl);
     } else if (i === 3) {
       if (fv.status === 'done') { s.summary = `${fv.officer || 'The field officer'} walked the land with the family on ${fmtDate(fv.doneAt)} and measured ${fv.areaAcres} acres.`; s.points = [`${(fv.boundary || []).length} boundary points recorded`, `${(fv.photos || []).length} photos taken`, fv.report ? 'Officer notes: ' + fv.report : null].filter(Boolean); }
       else if (fv.status === 'scheduled') { s.summary = `Officers will visit the land on ${fmtWhen(fv.date)} with ${fv.officer || 'the field officer'} and the FRC.`; s.next = 'Be at your land. No papers are needed, just show the edges of your field.'; }
@@ -1775,8 +1891,9 @@ function summary(db, claim, calls, seals) {
   let now;
   if (claim.status === 'titled') now = 'The district committee has approved it, and the land title will be given at the next Gram Sabha.';
   else if (claim.status === 'rejected') now = `It was not accepted by the ${claim.decision ? claim.decision.by : 'committee'}${claim.decision ? ` on ${fmtDate(claim.decision.at)} ("${claim.decision.reason}")` : ''}.${claim.appeal ? ' An appeal has been sent.' : ' An appeal can be made within 60 days.'}`;
-  else if (claim.stage === 2) now = `It is now at step 3 of 8, waiting for ${need} village elder${need === 1 ? '' : 's'} to give witness by phone. ${claim.witnesses.length ? claim.witnesses.length + ' has already called.' : 'No witness has called yet.'}`;
-  else if (claim.stage === 3) now = claim.fieldVisit.status === 'scheduled' ? `It is at step 4 of 8: officers will walk the land on ${fmtWhen(claim.fieldVisit.date)}.` : 'It is at step 4 of 8: both witnesses have called and officers are fixing a date to visit the land.';
+  else if (claim.stage === 1) now = claim.frcReturn ? `The FRC member sent it back for a correction: "${claim.frcReturn.note}".` : `It is now at step 2 of 8, waiting for ${frc || 'the FRC member'} to check and accept it.`;
+  else if (claim.stage === 2) { const ok = claim.witnesses.filter(w => w.frc && w.frc.decision === 'accepted').length, wait = claim.witnesses.filter(w => !w.frc).length; now = `The FRC member accepted it, and it is now at step 3 of 8: ${claim.witnesses.length ? `${claim.witnesses.length} elder${claim.witnesses.length > 1 ? 's have' : ' has'} given witness, ${ok} confirmed${wait ? ' and ' + wait + ' waiting for the FRC check' : ''}.` : 'waiting for 2 village elders to give witness by phone.'}`; }
+  else if (claim.stage === 3) now = claim.fieldVisit.status === 'scheduled' ? `It is at step 4 of 8: officers will walk the land on ${fmtWhen(claim.fieldVisit.date)}.` : 'It is at step 4 of 8: the FRC member confirmed both witnesses, and officers are fixing a date to visit the land.';
   else now = `It is at step ${claim.stage + 1} of 8, with the ${STAGES[claim.stage].toLowerCase()}${claim.stage >= 5 ? ' committee' : ''}.`;
   return `${f.name} filed this ${typeName(claim)} ${filing ? `by phone on ${fmtWhen(filing.at)}, speaking ${LANGS[filing.language] || 'their language'}` : `on ${fmtWhen(claim.createdAt)}`}. ` +
     `It covers land in ${f.village}, ${f.district} that the family of ${f.familySize} has farmed for ${f.years} years, growing ${list(f.crops)}. ` +
@@ -1790,13 +1907,14 @@ const caseNo = id => 'VS-CASE-' + id.replace(/^VS-/, '');
 function payloadOf(db, claim) {
   const calls = callsOf(db, claim), seals = sealsOf(db, claim);
   // version 1 when filed; every later step, witness, field report or call adds one
-  const version = 1 + Math.max(0, claim.history.length - 3) + claim.witnesses.length + (claim.fieldVisit.status === 'done' ? 1 : 0) + Math.max(0, calls.length - 1);
+  const version = 1 + Math.max(0, claim.history.length - 2 - (claim.frcChecks || []).length) + claim.witnesses.length + (claim.fieldVisit.status === 'done' ? 1 : 0) + Math.max(0, calls.length - 1) + (claim.frcChecks || []).length;
   return {
     format: 'vana-saakshi/case-record@1', caseNo: caseNo(claim.id), claimId: claim.id, version,
     claimant: { name: claim.form.name, phone: claim.claimantPhone }, type: claim.type || 'individual', form: claim.form,
     status: claim.status, stage: claim.stage, stageName: STAGES[claim.stage], filedAt: claim.createdAt, filedVia: claim.filedVia,
     history: claim.history.map(h => ({ stage: h.stage, at: h.at, by: h.by, note: h.note })),
-    witnesses: claim.witnesses.map(w => ({ name: w.name, age: w.age || null, village: w.village || null, relation: w.relation || null, score: w.score, total: w.total, at: w.at })),
+    witnesses: claim.witnesses.map(w => ({ name: w.name, age: w.age || null, village: w.village || null, relation: w.relation || null, score: w.score, total: w.total, at: w.at, frc: w.frc ? w.frc.decision : 'pending' })),
+    frcChecks: (claim.frcChecks || []).map(x => ({ kind: x.kind, witness: x.witness || null, decision: x.decision, by: x.by, note: x.note, at: x.at })),
     fieldVisit: { status: claim.fieldVisit.status, date: claim.fieldVisit.date, officer: claim.fieldVisit.officer, areaAcres: claim.fieldVisit.areaAcres, doneAt: claim.fieldVisit.doneAt },
     gramSabha: claim.gramSabha || null, decision: claim.decision || null,
     seals: seals.map(s => ({ block: s.block, type: s.type, name: s.name, at: s.at, contentHash: s.contentHash, hash: s.hash })),
@@ -1881,7 +1999,7 @@ module.exports = {
   "nextClaim": 1002,
   "createdAt": "2026-11-29T13:00:00.000Z",
   "district": "Nilgiris",
-  "seed": 4
+  "seed": 5
  },
  "users": [
   {
@@ -1981,7 +2099,7 @@ module.exports = {
    },
    "filedVia": "phone",
    "createdAt": "2026-11-29T13:07:07.142Z",
-   "stage": 2,
+   "stage": 1,
    "status": "active",
    "stageSince": "2026-11-29T13:07:07.142Z",
    "history": [
@@ -1995,13 +2113,7 @@ module.exports = {
      "stage": 1,
      "at": "2026-11-29T13:07:07.142Z",
      "by": "Phone line",
-     "note": "Sent to Sholur FRC"
-    },
-    {
-     "stage": 2,
-     "at": "2026-11-29T13:07:07.142Z",
-     "by": "Phone line",
-     "note": "Waiting for witnesses"
+     "note": "Sent to Sholur FRC · waiting for the FRC member to check it"
     }
    ],
    "witnesses": [],
@@ -2016,12 +2128,13 @@ module.exports = {
     "doneAt": null
    },
    "gramSabha": null,
-   "decision": null
+   "decision": null,
+   "frcChecks": []
   }
  ],
  "calls": [
   {
-   "id": "C-mx1ujog0lfmn",
+   "id": "C-mx1ujog0ad2s",
    "phone": "9843012345",
    "direction": "in",
    "kind": "claim",
@@ -2285,7 +2398,7 @@ module.exports = {
     },
     {
      "who": "ai",
-     "text": "Your claim is filed. Your claim number is V S 1 0 0 1. I have sent it to you by SMS. Next, please ask two village elders to call this same number and give witness for your claim. I will call you whenever there is news. Goodbye.",
+     "text": "Your claim is filed. Your claim number is V S 1 0 0 1. I have sent it to you by SMS. Your Forest Rights Committee member will now check your claim. I will call you as soon as it is accepted, and tell you what to do next. Goodbye.",
      "at": "2026-11-29T13:07:07.142Z"
     }
    ],
@@ -2334,12 +2447,12 @@ module.exports = {
    "index": 1,
    "claimId": null,
    "type": "call",
-   "ref": "C-mx1ujog0lfmn",
-   "contentHash": "012ecdb6a06d95e663d48c1f8f005ef3b25a828d1c00468131f3ec34120b09a0",
+   "ref": "C-mx1ujog0ad2s",
+   "contentHash": "2f099b54db005be84da4673cb1569931c5bd823a9cf741a5fd708527d04a2a1d",
    "prevHash": "bd6a66d09bf52118f4f49fb093a038bc398ba8329db790c6fc1b12a50b462738",
-   "at": "2026-11-29T13:07:28.357Z",
+   "at": "2026-11-29T13:07:28.499Z",
    "snapshot": {
-    "id": "C-mx1ujog0lfmn",
+    "id": "C-mx1ujog0ad2s",
     "phone": "9843012345",
     "direction": "in",
     "kind": "claim",
@@ -2658,13 +2771,13 @@ module.exports = {
      },
      {
       "who": "ai",
-      "text": "Your claim is filed. Your claim number is V S 1 0 0 1. I have sent it to you by SMS. Next, please ask two village elders to call this same number and give witness for your claim. I will call you whenever there is news. Goodbye.",
+      "text": "Your claim is filed. Your claim number is V S 1 0 0 1. I have sent it to you by SMS. Your Forest Rights Committee member will now check your claim. I will call you as soon as it is accepted, and tell you what to do next. Goodbye.",
       "type": null,
       "at": "2026-11-29T13:07:07.142Z"
      }
     ]
    },
-   "hash": "1b95286baef4f85990c3c86f73a6dabfccdfb6892afc3c2bbd2f7c910ace4973"
+   "hash": "17def77fbee3594a4c01ff33003abe2b1f93a133f120d77dd4077e5795cb9d8a"
   }
  ],
  "sessions": {},

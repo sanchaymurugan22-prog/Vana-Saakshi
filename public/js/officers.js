@@ -5,13 +5,15 @@ const stagePill = c => {
   if (c.status === 'titled') return pill('Title approved', 'green', 'check');
   const tone = { 2: 'amber', 3: 'terra', 4: 'forest', 5: 'neutral', 6: 'neutral' }[c.stage] || 'neutral';
   let label = c.stageName;
+  if (c.stage === 1) return c.frcReturn ? pill('Sent back to family', 'amber') : pill('Needs your review', 'terra', 'flag');
+  if (c.stage === 2 && c.witnesses.some(w => !w.frc)) return pill('Check witnesses', 'terra', 'flag');
   if (c.stage === 2) label = 'Needs witnesses';
   if (c.stage === 3) label = c.visit && c.visit.status === 'scheduled' ? 'Visit · ' + fmt.short(c.visit.date) : 'Needs visit date';
   if (c.stage === 4) label = 'Ready for Gram Sabha';
   return pill(label, tone);
 };
-const witnessPill = c => c.witnesses.length
-  ? pill(`${c.witnesses.length} · ${c.witnesses.map(w => w.score + '/' + w.total).join(', ')}`, c.witnesses.some(w => w.flags.length || w.score < 3) ? 'amber' : 'green', c.witnesses.some(w => w.flags.length) ? 'flag' : null)
+const witnessPill = c => c.stage < 2 && c.status === 'active' && !c.witnesses.length ? '<span class="small muted">After your check</span>' : c.witnesses.length
+  ? pill(`${c.witnesses.filter(w => w.frc && w.frc.decision === 'accepted').length} of 2 confirmed · ${c.witnesses.map(w => w.score + '/' + w.total).join(', ')}`, c.witnesses.some(w => w.flags.length || w.score < 3) ? 'amber' : 'green', c.witnesses.some(w => w.flags.length) ? 'flag' : null)
   : pill('0 witnesses', 'amber');
 const sealPill = ok => ok ? pill('Verified', 'green', 'check') : pill('Tampered', 'red', 'x');
 const statBox = (n, l, cls = '', color) => `<div class="${cls}"><span class="label">${l}</span><p class="n" ${color ? `style="color:${color}"` : ''}>${n}</p></div>`;
@@ -85,10 +87,15 @@ VS.route('/case/:id', async (app, params, id) => {
   const c = rec.claim, f = c.form, nb = f.neighbours || {};
   const need = Math.max(0, 2 - c.witnesses.length);
   const STATE = { done: ['Done', 'green'], current: ['Now', 'terra'], upcoming: ['Coming up', 'forest'], rejected: ['Not accepted', 'red'] };
-  const statusPill = c.status === 'titled' ? ['Title approved', 'green'] : c.status === 'rejected' ? ['Not accepted', 'red'] : !rec.sealOk ? ['Record changed', 'red'] : c.stage === 2 ? [`Needs ${need} witness${need === 1 ? '' : 'es'}`, 'terra'] : c.stage === 4 ? ['Ready for Gram Sabha', 'terra'] : ['In progress', 'forest'];
+  const statusPill = c.status === 'titled' ? ['Title approved', 'green'] : c.status === 'rejected' ? ['Not accepted', 'red'] : !rec.sealOk ? ['Record changed', 'red'] : c.stage === 1 ? [c.frcReturn ? 'Sent back to family' : 'Needs your review', 'terra'] : c.stage === 2 && c.witnesses.some(w => !w.frc) ? ['Check witnesses', 'terra'] : c.stage === 2 ? [`Needs ${need} witness${need === 1 ? '' : 'es'}`, 'terra'] : c.stage === 4 ? ['Ready for Gram Sabha', 'terra'] : ['In progress', 'forest'];
+  const isFrc = u.role === 'frc' && c.status === 'active';
+  const okW = c.witnesses.filter(w => w.frc && w.frc.decision === 'accepted').length;
+  const waitW = c.witnesses.filter(w => !w.frc).length;
   const offNext = s => {
     if (s.state !== 'current') return s.next && s.state !== 'upcoming' ? s.next : '';
-    if (s.index === 2) return `${need} more witness${need === 1 ? '' : 'es'} needed. Elders call ${VS.state.config.tollFree} and say "witness for ${c.id.slice(3)}". You can remind the family: they get a call.`;
+    if (s.index === 1) return c.frcReturn ? `You sent it back: "${c.frcReturn.note}". When the family has corrected it, accept the claim below.` : 'Check the claim form below. If it is right, accept it: the family is called and asked to bring two witnesses. If something is wrong, send it back with what to correct.';
+    if (s.index === 2 && waitW) return `${waitW} witness statement${waitW > 1 ? 's are' : ' is'} waiting for you. Compare the answers with the claim and confirm or reject each one below. When 2 are confirmed, this step is done.`;
+    if (s.index === 2) return `${Math.max(0, 2 - okW)} more confirmed witness${2 - okW === 1 ? '' : 'es'} needed. Elders call ${VS.state.config.tollFree} and say "witness for ${c.id.slice(3)}". You can remind the family: they get a call.`;
     if (s.index === 3) return c.fieldVisit.status === 'scheduled' ? `Field visit on ${fmt.dt(c.fieldVisit.date)} with ${c.fieldVisit.officer}. Please be there with the family.` : 'The field officer will fix a date to walk the land with the family.';
     if (s.index === 4) return 'Place this claim before the Gram Sabha and record the decision here.';
     return 'With the committee. The family is called as soon as they decide.';
@@ -130,11 +137,14 @@ VS.route('/case/:id', async (app, params, id) => {
         <span style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">${pill(w.score + '/' + w.total + ' match', w.score >= 4 ? 'green' : 'amber')}${w.inPerson === 'confirmed' ? pill('Confirmed in person', 'green', 'check') : ''}</span></div>
       ${(w.flags || []).length ? `<div class="ow-flag">${icon('flag', '#8A5A12', 15, 2)}${w.flags.map(esc).join(' · ')}</div>` : ''}
       <table class="ow-t"><tbody>${(w.answers || []).map(a => `<tr><td>${esc(a.q)}</td><td>${esc(a.said)}</td><td>${a.match ? `<span class="ok">${icon('check', '#1E7A46', 14, 2.4)}Matches</span>` : `<span class="no">${icon('x', '#B42318', 14, 2.4)}Differs</span>`}</td></tr>`).join('')}</tbody></table>
+      ${w.frc ? `<div class="ow-dec ${w.frc.decision}">${icon(w.frc.decision === 'accepted' ? 'check' : 'x', w.frc.decision === 'accepted' ? '#1E7A46' : '#B42318', 16, 2.4)}<span><b>${w.frc.decision === 'accepted' ? 'Confirmed' : 'Not accepted'} by ${esc(w.frc.by)}</b> · ${fmt.dt(w.frc.at)}${w.frc.note ? ' · "' + esc(w.frc.note) + '"' : ''}</span>${icon('lock', '#8A7F68', 14, 2)}</div>`
+        : isFrc && c.stage === 2 ? `<div class="ow-act"><span>Your decision on this statement</span><button class="btn ghost sm" data-wrej="${w.id}">${icon('x', '#B42318', 14, 2.4)}Reject</button><button class="btn primary sm" data-wok="${w.id}">${icon('check', '#FBF7EE', 14, 2.4)}Confirm witness</button></div>`
+        : `<div class="ow-dec wait">${icon('clock', '#8A5A12', 15, 2)}<span>Waiting for the FRC member to check</span></div>`}
     </div>`).join('')
-    : `<div class="wit-empty">${[0, 1].map(k => `<div><span class="wit-slot">${icon('users', '#B9AE96', 20, 2)}</span><span><b>Witness ${k + 1}</b><span>No elder has called yet</span></span></div>`).join('')}</div>`;
+    : `<div class="wit-empty">${[0, 1].map(k => `<div><span class="wit-slot">${icon('users', '#B9AE96', 20, 2)}</span><span><b>Witness ${k + 1}</b><span>${c.stage < 2 ? 'After you accept the claim' : 'No elder has called yet'}</span></span></div>`).join('')}</div>`;
 
   const acts = [
-    c.status === 'active' && c.stage === 2 && u.role === 'frc' ? `<button class="btn ghost" id="remind">${icon('out', '#1E3B2C', 16, 2)}Remind family</button>` : '',
+    c.status === 'active' && c.stage === 2 && u.role === 'frc' && c.witnesses.filter(w => !(w.frc && w.frc.decision === 'rejected')).length < 2 ? `<button class="btn ghost" id="remind">${icon('out', '#1E3B2C', 16, 2)}Remind family</button>` : '',
     c.status === 'active' && c.stage === 4 && u.role === 'frc' ? `<button class="btn accent" id="gsrec">${icon('vote', '#FBF7EE', 16, 2)}Record Gram Sabha</button>` : '',
     u.role === 'committee' ? `<a class="btn ghost" href="#/review/${c.id}">${icon('shield', '#1E3B2C', 16, 2)}Review &amp; decide</a>` : '',
     u.role === 'field' && c.stage === 3 ? `<a class="btn ghost" href="#/field/${c.id}">${icon('map', '#1E3B2C', 16, 2)}Field visit</a>` : '',
@@ -152,7 +162,7 @@ VS.route('/case/:id', async (app, params, id) => {
       <div class="cp-stats">
         <div><b>${c.status === 'titled' ? '8/8' : c.stage + 1 + '/8'}</b><span>${c.status === 'titled' ? 'Complete' : 'Step · ' + esc(c.stageName)}</span></div>
         <div><b>${c.days}</b><span>Day${c.days === 1 ? '' : 's'} at this step</span></div>
-        <div><b>${c.witnesses.length}/2</b><span>Witnesses</span></div>
+        <div><b>${c.witnesses.filter(w => w.frc && w.frc.decision === 'accepted').length}/2</b><span>Witnesses confirmed</span></div>
         <div><b>${rec.stats.calls}</b><span>Call${rec.stats.calls === 1 ? '' : 's'} on record</span></div>
         <div><b>${rec.stats.sealed}</b><span>Sealed records</span></div>
       </div>
@@ -174,13 +184,27 @@ VS.route('/case/:id', async (app, params, id) => {
       </div>
       <div class="cp-col b">
         <section class="card cp-step" id="stepbox" aria-live="polite">${stepHtml(sel)}</section>
+        ${isFrc && c.stage === 1 ? `<section class="card frc-rev" aria-label="Your check">
+          <div class="between"><span class="label" style="color:var(--terra)">Your check · step 2 of 8</span>${c.frcReturn ? pill('Sent back · ' + fmt.date(c.frcReturn.at), 'amber') : pill('Waiting for you', 'terra', 'clock')}</div>
+          <h2 class="sp-t" style="font-size:28px">Is this claim right?</h2>
+          <p class="small muted" style="margin:0 0 6px">Saathi checked these for you. Read the form below, then decide.</p>
+          <ul class="frc-checks">${[
+            ['All 10 questions answered and read back to the family', ['name', 'familySize', 'village', 'years'].every(k => f[k]) && (f.crops || []).length],
+            [`Village is ${esc(f.village)}, in your area`, true],
+            ['All four boundaries named', ['north', 'east', 'south', 'west'].every(k => nb[k])],
+            [`On the land before 13 Dec 2005, the Forest Rights Act cut-off (${f.years} years)`, f.years >= new Date().getFullYear() - 2005],
+            ['Form sealed and unchanged since filing', c.seal.ok]
+          ].map(([l, ok]) => `<li class="${ok ? 'ok' : 'no'}">${icon(ok ? 'check' : 'x', ok ? '#1E7A46' : '#B42318', 15, 2.6)}<span>${l}</span></li>`).join('')}</ul>
+          <div class="frc-btns"><button class="btn ghost" id="sendback">${icon('back', '#1E3B2C', 16, 2)}Send back for correction</button><button class="btn primary" id="accept">${icon('check', '#FBF7EE', 16, 2.4)}Accept claim</button></div>
+          <p class="small muted" style="margin:0">Your decision is sealed in the ledger, and ${esc(f.name)} gets a call straight away.</p>
+        </section>` : ''}
         <section class="card cp-form" aria-label="Claim form">
           <div class="between"><span class="label">Claim form · filled from the call</span>${c.seal.ok ? pill('Sealed · unchanged', 'green', 'check') : pill('Changed after sealing', 'red', 'x')}</div>
           <div class="grid-kv cp-kv">${[['Claimant', f.name], ['Husband / wife', f.spouse], ['Family', f.familySize + ' people'], ['Village', f.village + ', ' + f.district], ['Years farmed', f.years + ' years'], ['Crops', (f.crops || []).join(', ')], ['North', nb.north], ['East', nb.east], ['South', nb.south], ['West', nb.west]].map(([k, v]) => kv(k, esc(v))).join('')}</div>
           <div class="small muted" style="margin-top:12px">${icon('lock', '#6B6250', 14)} Seal ${formEntry ? formEntry.expected.slice(0, 6) + '…' + formEntry.expected.slice(-6) + ' · block #' + formEntry.index : ''}</div>
         </section>
         <section class="card cp-wit" aria-label="Witness statements">
-          <div class="between"><span class="label">Witness statements · ${c.witnesses.length} of 2</span><span class="small muted">Answers are compared with the claim form</span></div>
+          <div class="between"><span class="label">Witness statements · ${okW} of 2 confirmed</span><span class="small muted">${c.stage < 2 ? 'Elders can call after you accept the claim' : 'Answers are compared with the claim form'}</span></div>
           ${witnessHtml}
         </section>
         ${c.fieldVisit.status !== 'none' ? `<section class="card"><span class="label">Field visit</span><div class="grid-kv cp-kv">${c.fieldVisit.status === 'scheduled' ? kv('Date', fmt.dt(c.fieldVisit.date)) + kv('Officer', esc(c.fieldVisit.officer)) + kv('Status', 'Scheduled') : kv('Measured', c.fieldVisit.areaAcres + ' acres') + kv('Boundary points', c.fieldVisit.boundary.length) + kv('Photos', c.fieldVisit.photos.length) + kv('Officer', esc(c.fieldVisit.officer)) + kv('Done', fmt.date(c.fieldVisit.doneAt))}</div>${c.fieldVisit.report ? `<p class="small" style="margin:10px 0 0">${esc(c.fieldVisit.report)}</p>` : ''}</section>` : ''}
@@ -220,6 +244,34 @@ VS.route('/case/:id', async (app, params, id) => {
   $('#opendoc', app).onclick = () => VS.openDocument(docHtml, docName);
   $('#dl', app).onclick = () => { VS.downloadFile(docName + '.html', docHtml); toast('Case record downloaded.'); };
   $('#pdf', app).onclick = () => VS.printDocument(docHtml);
+  const done = (msg) => { toast(msg); VS.render(); };
+  const ac = $('#accept', app);
+  if (ac) ac.onclick = () => modal(`<h2 class="h" style="margin:0">Accept claim ${esc(c.id)}?</h2>
+      <p class="small muted" style="margin:6px 0 12px">${esc(f.name)} will get a call: the claim is accepted, and two village elders should now call to give witness.</p>
+      <div class="field"><label for="an">Note (optional)</label><textarea class="ta" id="an" placeholder="e.g. Form complete, boundaries match the village map"></textarea></div>
+      <div class="frc-btns" style="margin-top:12px"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="go">${icon('check', '#FBF7EE', 16, 2.4)}Accept and call the family</button></div>`, (m, close) => {
+      $('#go', m).onclick = async () => { try { await api('POST', `/api/claims/${c.id}/frc-review`, { decision: 'accept', note: $('#an', m).value }); close(); done('Claim accepted. ' + f.name + ' is being called now.'); } catch (e) { toast(e.message, true); } };
+    });
+  const sb = $('#sendback', app);
+  if (sb) sb.onclick = () => modal(`<h2 class="h" style="margin:0">Send ${esc(c.id)} back</h2>
+      <p class="small muted" style="margin:6px 0 12px">${esc(f.name)} will hear this on a call. Say clearly what needs to be corrected.</p>
+      <div class="field"><label for="rn">What needs to be corrected?</label><textarea class="ta" id="rn" placeholder="e.g. The east boundary is not clear. Please name the neighbour or landmark."></textarea></div>
+      <div class="frc-btns" style="margin-top:12px"><button class="btn ghost" data-close>Cancel</button><button class="btn accent" id="go">Send back and call the family</button></div>`, (m, close) => {
+      $('#go', m).onclick = async () => { try { await api('POST', `/api/claims/${c.id}/frc-review`, { decision: 'return', note: $('#rn', m).value }); close(); done('Sent back. ' + f.name + ' is being called with your note.'); } catch (e) { toast(e.message, true); } };
+    });
+  $$('[data-wok]', app).forEach(b => b.onclick = async () => {
+    const w = c.witnesses.find(x => x.id === b.dataset.wok);
+    try { const r = await api('POST', `/api/claims/${c.id}/witness/${w.id}/review`, { decision: 'accept' }); done(r.claim.stage === 3 ? `${w.name} confirmed. Witness step complete: ${f.name} is being called.` : `${w.name} confirmed · ${r.claim.witnesses.filter(x => x.frc && x.frc.decision === 'accepted').length} of 2`); } catch (e) { toast(e.message, true); }
+  });
+  $$('[data-wrej]', app).forEach(b => b.onclick = () => {
+    const w = c.witnesses.find(x => x.id === b.dataset.wrej);
+    modal(`<h2 class="h" style="margin:0">Reject ${esc(w.name)}'s statement?</h2>
+      <p class="small muted" style="margin:6px 0 12px">${esc(f.name)} will be called and asked to bring another elder.</p>
+      <div class="field"><label for="wr">Reason</label><textarea class="ta" id="wr" placeholder="e.g. The witness is a relative of the family"></textarea></div>
+      <div class="frc-btns" style="margin-top:12px"><button class="btn ghost" data-close>Cancel</button><button class="btn accent" id="go">Reject statement</button></div>`, (m, close) => {
+      $('#go', m).onclick = async () => { try { await api('POST', `/api/claims/${c.id}/witness/${w.id}/review`, { decision: 'reject', note: $('#wr', m).value }); close(); done(`${w.name}'s statement rejected. ${f.name} is being called.`); } catch (e) { toast(e.message, true); } };
+    });
+  });
   const rm = $('#remind', app); if (rm) rm.onclick = async () => { try { await api('POST', `/api/claims/${c.id}/remind`); toast('The family will get a call to remind them'); } catch (e) { toast(e.message, true); } };
   const gs = $('#gsrec', app); if (gs) gs.onclick = () => gramSabhaModal({ id: c.id, name: f.name, witnesses: c.witnesses, visit: { areaAcres: c.fieldVisit.areaAcres } });
 }, { roles: ['frc', 'field', 'committee', 'admin'] });
@@ -233,6 +285,7 @@ VS.route('/frc', async (app) => {
   const fresh = claims.filter(c => new Date(c.createdAt).getTime() > weekAgo);
   const ready = claims.filter(c => c.stage === 4 && c.status === 'active');
   const sorted = claims.slice().sort((a, b) => (a.status !== 'active') - (b.status !== 'active') || a.stage - b.stage || b.createdAt.localeCompare(a.createdAt));
+  claims.forEach(c => { if (c.frcReturn) activity.push({ at: c.frcReturn.at, text: `${c.id} sent back for correction` }); c.witnesses.filter(w => w.frc).forEach(w => activity.push({ at: w.frc.at, text: `You ${w.frc.decision === 'accepted' ? 'confirmed' : 'rejected'} witness ${w.name} for ${c.id}` })); });
   const activity = [];
   claims.forEach(c => {
     activity.push({ at: c.createdAt, text: `New claim ${c.id} (${c.name}) · ${c.filedVia === 'phone' ? 'by phone' : 'by FRC'}` });
@@ -243,14 +296,14 @@ VS.route('/frc', async (app) => {
   app.innerHTML = VS.officerShell('Village claims', `
     <div class="between" style="align-items:flex-end">${title(`${esc(u.area)} village <em>claims</em>`, 'Forest Rights Committee · claims from the phone line arrive here automatically')}
       <a class="btn accent" href="#/phone?tab=family">${icon('phone', '#FBF7EE', 16)}File for a family</a></div>
-    <div class="stats">${statBox(fresh.length, 'New this week')}${statBox(claims.filter(c => c.stage === 2 && c.status === 'active').length, 'Need witnesses')}${statBox(claims.filter(c => c.stage === 3 && c.status === 'active').length, 'Field visits')}${statBox(ready.length, 'Ready for Gram Sabha')}</div>
+    <div class="stats">${statBox(claims.filter(c => c.status === 'active' && ((c.stage === 1 && !c.frcReturn) || (c.stage === 2 && c.witnesses.some(w => !w.frc)))).length, 'Need your review', '', '#B4471F')}${statBox(claims.filter(c => c.stage === 2 && c.status === 'active').length, 'At witness step')}${statBox(claims.filter(c => c.stage === 3 && c.status === 'active').length, 'Field visits')}${statBox(ready.length, 'Ready for Gram Sabha')}</div>
     <div class="row">
       <div class="tablewrap" style="flex:3 1 640px;min-width:0"><table class="t"><thead><tr><th>CLAIM</th><th>FAMILY</th><th>FILED VIA</th><th>WITNESSES</th><th>STAGE</th><th></th></tr></thead><tbody>
         ${sorted.map(c => `<tr class="click ${new Date(c.createdAt).getTime() > Date.now() - 864e5 ? 'new' : ''}" data-id="${c.id}">
           <td class="mono"><b>${c.id}</b></td><td><span class="nm">${esc(c.name)}</span><span class="small muted" style="display:block">${c.familySize} people</span></td>
           <td>${c.filedVia === 'phone' ? pill('Phone call', 'forest', 'in') : pill('Filed by FRC', 'neutral', 'users')}</td>
           <td>${witnessPill(c)}</td><td>${stagePill(c)}</td>
-          <td style="text-align:right">${c.status === 'active' && c.stage === 2 ? `<button class="btn ghost sm" data-remind="${c.id}">Remind family</button>` : c.status === 'active' && c.stage === 4 ? `<button class="btn primary sm" data-gs="${c.id}">Record Gram Sabha</button>` : `<button class="btn ghost sm" data-open="${c.id}">Open</button>`}</td></tr>`).join('') || `<tr><td colspan="6" class="muted" style="padding:22px 14px">No claims yet. When a family calls the toll-free line, their claim appears here automatically.</td></tr>`}
+          <td style="text-align:right">${c.status === 'active' && c.stage === 1 && !c.frcReturn ? `<button class="btn accent sm" data-open="${c.id}">Review claim</button>` : c.status === 'active' && c.stage === 2 && c.witnesses.some(w => !w.frc) ? `<button class="btn accent sm" data-open="${c.id}">Check witnesses</button>` : c.status === 'active' && c.stage === 2 ? `<button class="btn ghost sm" data-remind="${c.id}">Remind family</button>` : c.status === 'active' && c.stage === 4 ? `<button class="btn primary sm" data-gs="${c.id}">Record Gram Sabha</button>` : `<button class="btn ghost sm" data-open="${c.id}">Open</button>`}</td></tr>`).join('') || `<tr><td colspan="6" class="muted" style="padding:22px 14px">No claims yet. When a family calls the toll-free line, their claim appears here automatically.</td></tr>`}
       </tbody></table></div>
       <aside class="stack" style="flex:1 1 280px;gap:18px">
         <div class="card dark stack" style="gap:10px">
