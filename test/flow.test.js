@@ -64,8 +64,8 @@ async function login(phone) {
   console.log('✓ FRC accepted the claim');
 
   // 2. Two witnesses call
-  const w1 = await call('9486033120', ['I want to give witness for a land claim', claimId.slice(3), 'Maadhan', '71', 'Sholur', 'My field is next to hers', 'Ragi and some millet', 'From her father in law time, more than 35 years', 'Forest, and my own field', 'Chinnan', 'A small stream', 'No, only a stone wall']);
-  const w2 = await call('9442211066', ['witness', 'two zero four one'.replace('two zero four one', claimId.slice(3)), 'Kethi', '66', 'Sholur', 'Same village, I graze goats there', 'Ragi', 'Forty years', 'Maadhan', 'Chinnan', 'Stream', 'No']);
+  const w1 = await call('9486033120', ['I want to give witness for a land claim', claimId.slice(3), 'Maadhan', '71', 'Sholur', 'My field is next to hers', 'From her father in law time, more than 35 years', 'Ragi and some millet', 'Maadhan, that is my own field', 'The forest', 'Chinnan', 'A small stream', 'No, only a stone wall']);
+  const w2 = await call('9442211066', ['witness', claimId.slice(3), 'Kethi', '66', 'Sholur', 'Same village, I graze goats there', 'Forty years', 'Ragi', 'Maadhan', 'Forest', 'Chinnan', 'Stream', 'No']);
   c = store.findClaim(claimId);
   if (c.witnesses.length !== 2) { console.log(w1.log.join('\n'), '\n---\n', w2.log.join('\n')); }
   assert.strictEqual(c.witnesses.length, 2);

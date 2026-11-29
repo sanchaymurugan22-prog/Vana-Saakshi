@@ -90,16 +90,16 @@ async function call(phone, lang, lines) {
   const maran = await call('9486033120', 'ta', [
     'Vanakkam. I want to give witness for a land claim.', claimId.slice(3),
     'My name is Maran', '64', 'Sholur', 'My field is on the north side of his land. We are neighbours.',
-    'Ragi, beans and some pepper', 'From his grandfather\'s time, more than thirty years',
-    "That is my own field, Maran's field", 'A small stream', "Rangan's coffee estate", 'No, nothing'
+    'From his grandfather\'s time, more than thirty years', 'Ragi, beans and some pepper',
+    "My own field. I am Maran, my field is on the north side", 'The forest', 'A small stream', "Rangan's coffee estate", 'No, nothing'
   ]);
   console.log('\n' + maran.log.join('\n'));
   clock = RealDate.parse('2026-11-29T16:00:00Z');
   const bomman = await call('9442211066', 'ta', [
     'I want to give witness', claimId.slice(3),
     'Bomman', '70', 'Sholur', 'I graze my cattle near his land every day',
-    'Ragi and beans', 'Thirty years, from when his grandfather was alive',
-    'Maran', 'The stream', 'I do not know the west side well', 'No'
+    'Thirty years, from when his grandfather was alive', 'Ragi and beans',
+    "Maran's field", 'The forest starts there', 'The stream', 'I do not know the west side well', 'No'
   ]);
   console.log('\n' + bomman.log.join('\n'));
   const c = store.findClaim(claimId);

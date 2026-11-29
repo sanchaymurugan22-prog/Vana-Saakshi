@@ -1304,3 +1304,24 @@ button.sp-call { width: 100%; font: inherit; text-align: left; cursor: pointer; 
 .ow-dec.rejected { background: var(--red-bg); color: var(--red); }
 .ow-dec.wait { background: var(--amber-bg); color: var(--amber); }
 @media (max-width: 900px) { .frc-rev { order: 2; } .frc-btns .btn { flex: 1 1 0; } .ow-act .btn { flex: 1 1 0; } }
+
+/* witness comparison: aligned header and claim column */
+.ow-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: start; }
+.ow-who { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ow-who b { font-size: 16px; }
+.ow-who span { font-size: 13px; color: var(--muted); }
+.ow-pills { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.ow-t th { text-align: left; font-size: 10.5px; letter-spacing: 1.2px; text-transform: uppercase; color: var(--label); font-weight: 600; padding: 0 10px 6px 0; }
+.ow-t th:last-child { text-align: right; }
+.ow-t td:first-child { width: 18%; color: var(--muted); font-weight: 500; }
+.ow-t td:nth-child(2) { width: 38%; }
+.ow-t td:nth-child(3) { width: 30%; color: var(--muted); }
+.ow-t tr.diff td { background: #FFF6F3; }
+@media (max-width: 900px) {
+  .ow-head { grid-template-columns: 1fr; }
+  .ow-pills { justify-content: flex-start; }
+  .ow-t thead { display: none; }
+  .ow-t td:nth-child(2), .ow-t td:nth-child(3) { display: block; width: auto; }
+  .ow-t td:nth-child(3)::before { content: 'Claim form: '; color: var(--label); }
+  .ow-t td:last-child { width: auto; text-align: left; }
+}
