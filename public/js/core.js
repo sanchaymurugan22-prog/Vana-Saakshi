@@ -62,7 +62,9 @@ const ICONS = {
   logout: '<path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/>',
   sms: '<path d="M4 5h16v11H8l-4 4z"/><path d="M8 10h8"/>',
   home: '<path d="M4 11l8-7 8 7v9H4z"/><path d="M10 20v-6h4v6"/>',
-  menu: '<path d="M4 7h16M4 12h16M4 17h16"/>'
+  menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+  bot: '<rect x="4" y="8" width="16" height="12" rx="4"/><path d="M12 8V5"/><circle cx="12" cy="4" r="1.2"/><circle cx="9" cy="14" r="1.2" fill="currentColor"/><circle cx="15" cy="14" r="1.2" fill="currentColor"/><path d="M2 13v2M22 13v2"/>',
+  send: '<path d="M4 12l16-8-6 16-2.5-6.5z"/><path d="M11.5 13.5L20 4"/>'
 };
 function icon(name, color = 'currentColor', size = 20, width = 1.9, fill = 'none') {
   return `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="${fill}" stroke="${color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0">${ICONS[name] || ''}</svg>`;
@@ -153,7 +155,7 @@ VS.toast = toast; VS.modal = modal;
 // ---------- shells
 VS.familyShell = (active, content, cls = '') => {
   const u = VS.state.user || {};
-  const items = [['home', 'Home', '#/home'], ['land', 'My claim', '#/claim'], ['in', 'My calls', '#/calls'], ['mic', 'Ask by voice', '#/assistant'], ['phone', 'Phone line', '#/phone']];
+  const items = [['home', 'Home', '#/home'], ['land', 'My claim', '#/claim'], ['in', 'My calls', '#/calls'], ['bot', 'Saathi AI', '#/assistant'], ['phone', 'Phone line', '#/phone']];
   return `<div class="screen bg-light">
   <header class="topbar hdr3"><div class="in">
     <button class="menu-btn" data-menu aria-label="Open menu">${icon('menu', '#1E3B2C', 22, 2)}<span class="mlbl">Menu</span></button>
@@ -170,8 +172,19 @@ VS.familyShell = (active, content, cls = '') => {
     <a href="tel:108" class="drawer-emg">${icon('phone', '#fff', 18, 2.2)}Emergency · call 108</a>
     <button class="drawer-out" data-signout>${icon('logout', '#6B6250', 18)}Sign out</button>
   </aside>
-  <main class="page ${cls}">${content}</main></div>`;
+  <main class="page ${cls}">${content}</main>
+  ${active !== 'Saathi AI' ? VS.assistantFab() : ''}</div>`;
 };
+
+// Floating "Saathi AI" assistant button (bottom-right on family pages)
+VS.assistantFab = () => {
+  const hideTip = sessionStorage.getItem('vs.fabTip') === 'off';
+  return `<div class="fab-wrap">
+    ${hideTip ? '' : `<a class="fab-tip" href="#/assistant"><b>Need assistance?</b><span>Tap me to chat with Saathi</span><button class="fab-tip-x" data-fabtip aria-label="Hide this message">${icon('x', '#6B6250', 16, 1.8)}</button></a>`}
+    <a class="fab" href="#/assistant" aria-label="Open Saathi AI assistant"><span class="fab-ring"></span>${VS.botAvatar(30)}</a>
+  </div>`;
+};
+VS.botAvatar = (s = 24) => `<svg aria-hidden="true" width="${s}" height="${s}" viewBox="0 0 32 32"><path d="M16 3c6 4 7.5 9.5 5.5 14.5" fill="none" stroke="#E9B98F" stroke-width="2" stroke-linecap="round"/><rect x="5" y="10" width="22" height="17" rx="7" fill="#FBF7EE"/><circle cx="12" cy="18.5" r="2.2" fill="#1E3B2C"/><circle cx="20" cy="18.5" r="2.2" fill="#1E3B2C"/><path d="M12.5 23c2 1.3 5 1.3 7 0" fill="none" stroke="#B4471F" stroke-width="1.8" stroke-linecap="round"/><circle cx="16" cy="4" r="2" fill="#E9B98F"/></svg>`;
 
 VS.OFFICER_NAV = {
   frc: { title: 'FRC member', items: [['list', 'Village claims', '#/frc'], ['phone', 'Phone line', '#/phone']] },
@@ -241,5 +254,6 @@ VS.render = async () => {
 document.addEventListener('click', e => {
   if (e.target.closest('[data-menu]')) { e.preventDefault(); document.body.classList.add('menu-open'); return; }
   if (e.target.closest('[data-close-menu]') || e.target.closest('.drawer a, .side a')) document.body.classList.remove('menu-open');
+  if (e.target.closest('[data-fabtip]')) { e.preventDefault(); e.stopPropagation(); sessionStorage.setItem('vs.fabTip', 'off'); const tip = e.target.closest('.fab-tip'); if (tip) tip.remove(); return; }
   if (e.target.closest('[data-signout]')) { e.preventDefault(); document.body.classList.remove('menu-open'); VS.signOut(); }
 });
