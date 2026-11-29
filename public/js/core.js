@@ -180,6 +180,7 @@ VS.familyShell = (active, content, cls = '') => {
     <div class="drawer-head">${brand('#/home')}<button class="menu-btn" data-close-menu aria-label="Close menu">${icon('x', '#1E3B2C', 22, 2)}</button></div>
     <nav aria-label="Main">${items.map(([ic, n, h]) => `<a href="${h}" class="${n === active ? 'on' : ''}">${icon(ic, n === active ? '#FBF7EE' : '#1E3B2C', 19)}${n}</a>`).join('')}</nav>
     <a href="#/profile" class="drawer-user ${active === 'Profile' ? 'on' : ''}" aria-label="My profile"><span class="avatar">${esc((u.name || '?')[0])}</span><span class="du-t"><b>${esc(u.name)}</b><span>${fmt.phone(u.phone)}</span><em>View profile</em></span>${icon('arrow', '#6B6250', 16, 2)}</a>
+    <button class="drawer-lang" data-lang-pick>${icon('globe', '#1E3B2C', 19, 2)}<span>Language</span><em>${esc((VS.LANGS.find(l => l[0] === VS.state.lang) || VS.LANGS[0])[2])}</em>${icon('arrow', '#6B6250', 15, 2)}</button>
     <button class="drawer-out" data-signout>${icon('logout', '#6B6250', 18)}Sign out</button>
   </aside>
   <main class="page ${cls}">${content}</main>
@@ -261,7 +262,24 @@ VS.render = async () => {
   }
 };
 
+// Language picker: a small window with all 10 languages
+VS.pickLanguage = () => {
+  const cur = VS.state.lang;
+  modal(`<div class="between"><h2 class="h" style="margin:0">Choose your <em style="color:var(--terra)">language</em></h2><button class="btn ghost sm" data-close>Close</button></div>
+    <p class="small muted" style="margin:4px 0 14px">The app speaks and listens in this language. Screens stay in English in this prototype.</p>
+    <div class="lp-grid">${VS.LANGS.map(([code, native, eng, font]) => `<button class="lp ${code === cur ? 'on' : ''}" data-lp="${code}" aria-pressed="${code === cur}">
+      <span class="lp-n" style="font-family:'${font}',var(--sans)">${native}</span><span class="lp-e">${eng}</span>${code === cur ? `<span class="lp-ck">${icon('check', '#FBF7EE', 13, 3)}</span>` : ''}</button>`).join('')}</div>`,
+  (box, close) => {
+    box.classList.add('lp-modal');
+    box.querySelectorAll('[data-lp]').forEach(b => b.onclick = () => {
+      VS.state.lang = b.dataset.lp; localStorage.setItem('vs.lang', b.dataset.lp);
+      close(); toast('Language: ' + VS.LANGS.find(l => l[0] === b.dataset.lp)[2]); VS.render();
+    });
+  });
+};
+
 document.addEventListener('click', e => {
+  if (e.target.closest('[data-lang-pick]')) { e.preventDefault(); document.body.classList.remove('menu-open'); VS.pickLanguage(); return; }
   if (e.target.closest('[data-menu]')) { e.preventDefault(); document.body.classList.add('menu-open'); return; }
   if (e.target.closest('[data-close-menu]') || e.target.closest('.drawer a, .side a')) document.body.classList.remove('menu-open');
   if (e.target.closest('[data-fabtip]')) { e.preventDefault(); e.stopPropagation(); sessionStorage.setItem('vs.fabTip', 'off'); const tip = e.target.closest('.fab-tip'); if (tip) tip.remove(); return; }

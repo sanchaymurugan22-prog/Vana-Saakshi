@@ -502,7 +502,7 @@ VS.route('/profile', async (app) => {
       <section class="card pf-card pf-wide" aria-label="App settings">
         <span class="label">App settings</span>
         <div class="pf-row"><span class="pf-ic">${icon('globe', '#1E3B2C', 17, 2)}</span><span class="pf-k">App language</span>
-          <select id="lang" class="pf-select" aria-label="App language">${VS.LANGS.map(([code, native, eng]) => `<option value="${code}" ${code === appLang[0] ? 'selected' : ''}>${eng}${code !== 'en' ? ' · ' + native : ''}</option>`).join('')}</select></div>
+          <span class="pf-v"><button class="pf-langbtn" data-lang-pick aria-label="Change app language"><b>${esc(appLang[2])}</b>${appLang[0] !== 'en' ? `<span>${appLang[1]}</span>` : ''}<em>Change</em>${icon('chevron', '#B4471F', 14, 2.4)}</button></span></div>
         ${row('Callbacks', 'We call ' + fmt.phone(u.phone) + ' at every step', 'out')}
         ${row('Toll-free line', VS.state.config.tollFree, 'phone')}
       </section>
@@ -512,7 +512,6 @@ VS.route('/profile', async (app) => {
         <button class="btn ghost" data-signout>${icon('logout', '#1E3B2C', 16, 2)}Sign out</button>
       </section>
     </div>`);
-  $('#lang', app).onchange = e => { VS.state.lang = e.target.value; localStorage.setItem('vs.lang', e.target.value); toast('Language changed to ' + VS.LANGS.find(l => l[0] === e.target.value)[2]); };
 }, { roles: ['user'] });
 
 // ---------- Saathi AI: chat like a modern AI assistant, with past chats on the left
