@@ -85,7 +85,7 @@ VS.route('/home', async (app) => {
   const groupCount = g => claims.filter(c => claimStatus(c).group === g).length;
   const chips = [['action', 'Need action'], ['progress', 'In progress'], ['approved', 'Approved'], ['rejected', 'Not accepted']]
     .filter(([g]) => groupCount(g)).map(([g, n]) => `<span class="cov-chip g-${g}"><i></i>${groupCount(g)} ${n.toLowerCase()}</span>`).join('');
-  const roomy = claims.length <= 2;
+  const roomy = true;
   const stepper = c => `<ol class="stp" aria-label="Progress: step ${c.stage + 1} of 8">${SHORT.map((s, i) => {
       let cls = i < c.stage ? 'done' : i === c.stage ? 'now' : '';
       if (c.status === 'titled') cls = 'done';
@@ -107,9 +107,11 @@ VS.route('/home', async (app) => {
   const hero = claims.length ? `<section class="hero cov" aria-label="Your claims">
       <div class="cov-head">
         <div><span class="k">Your claims</span><span class="cov-n">${claims.length} claim${claims.length === 1 ? '' : 's'}</span></div>
-        <div class="cov-chips">${chips}</div>
+        <div class="cov-right"><div class="cov-chips">${chips}</div>
+          ${claims.length > 2 ? `<div class="cov-nav"><button class="cov-arrow" id="cprev" aria-label="Previous claims">${icon('back', '#F2EBDD', 18, 2)}</button><button class="cov-arrow" id="cnext" aria-label="Next claims">${icon('arrow', '#F2EBDD', 18, 2)}</button></div>` : ''}</div>
       </div>
-      <div class="cov-list ${claims.length === 1 ? 'one' : claims.length >= 3 ? 'many' : ''}">${sorted.map(covCard).join('')}</div>
+      <div class="cov-list ${claims.length === 1 ? 'one' : claims.length === 2 ? 'two' : 'slide'}" id="covs">${sorted.map(covCard).join('')}</div>
+      ${claims.length > 2 ? `<div class="cov-dots" id="cdots">${sorted.map((c, i) => `<button data-dot="${i}" aria-label="Show ${c.id}" class="${i === 0 ? 'on' : ''}"></button>`).join('')}</div>` : ''}
     </section>`
     : `<section class="hero" aria-label="Get started"><div class="hero-main"><div><span class="k">Get started</span><span class="big" style="display:block;margin-top:10px">File your land claim by voice</span>
       <span class="d" style="display:block;margin-top:8px">Call ${VS.state.config.tollFree} from this number and say "I want to claim my land". It shows up here right away.</span></div>
@@ -151,6 +153,25 @@ VS.route('/home', async (app) => {
       </section>
     </div>`, 'fill');
 
+  // horizontal slider for three or more claims
+  const sl = $('#covs.slide', app);
+  if (sl) {
+    const cards = $$('.cv', sl);
+    const step = () => cards[1] ? cards[1].offsetLeft - cards[0].offsetLeft : sl.clientWidth;
+    const go = left => sl.scrollTo({ left: Math.max(0, Math.min(left, sl.scrollWidth - sl.clientWidth)), behavior: 'smooth' });
+    $('#cprev', app).onclick = () => go(sl.scrollLeft - step());
+    $('#cnext', app).onclick = () => go(sl.scrollLeft + step());
+    const dots = $$('[data-dot]', app);
+    dots.forEach(d => d.onclick = () => go(+d.dataset.dot * step()));
+    const sync = () => {
+      const i = Math.round(sl.scrollLeft / step());
+      dots.forEach((d, k) => d.classList.toggle('on', k === i));
+      $('#cprev', app).disabled = sl.scrollLeft < 4;
+      $('#cnext', app).disabled = sl.scrollLeft + sl.clientWidth > sl.scrollWidth - 4;
+    };
+    sl.addEventListener('scroll', () => requestAnimationFrame(sync), { passive: true });
+    sync();
+  }
 }, { roles: ['user'] });
 
 function callTitle(cl) {
@@ -258,69 +279,125 @@ VS.route('/claim', async (app, params) => {
   if (!params.id) return claimsList(app, claims, params);
   const c = claims.find(x => x.id === params.id);
   if (!c) { toast('Claim ' + params.id + ' was not found', true); return VS.go('#/claim'); }
-  const stages = VS.state.config.stages;
-  const firstAt = i => c.history.find(h => h.stage === i);
-  const lastAt = i => [...c.history].reverse().find(h => h.stage === i);
-  const timeline = stages.map((n, i) => {
-    let cls = i < c.stage ? 'done' : i === c.stage ? 'now' : 'next';
-    if (c.status === 'titled') cls = 'done';
-    if (c.status === 'rejected' && i === c.stage) cls = 'rej';
-    // a finished step shows what finished it; the current step shows since when
-    const done = i <= 1 ? firstAt(i) : firstAt(i + 1);
-    let sub = '';
-    if (cls === 'done' && done) sub = `${fmt.date(done.at)} · ${esc(done.note)}`;
-    else if (cls === 'done' && i === 7 && lastAt(7)) sub = `${fmt.date(lastAt(7).at)} · ${esc(lastAt(7).note)}`;
-    else if ((cls === 'now' || cls === 'rej') && lastAt(i)) sub = cls === 'rej' ? `${fmt.date(c.decision.at)} · ${esc(c.decision.reason)}` : `Since ${fmt.date(c.stageSince)} · ${c.days} day${c.days === 1 ? '' : 's'}`;
-    if (i === 3 && c.fieldVisit.status === 'scheduled') sub = `${fmt.dt(c.fieldVisit.date)} · officers will walk your land with you`;
-    if (cls === 'next' && !sub) sub = { 4: 'Village meeting votes on the claim', 5: 'Taluk officers review it', 6: 'Final decision', 7: 'Land title (patta)' }[i] || '';
-    return `<li class="${cls}"><span class="d">${cls === 'done' ? '✓' : cls === 'rej' ? '✕' : ''}</span><span><span class="t">${n}</span><span class="s">${sub}</span></span></li>`;
-  }).join('');
+  const rec = await api('GET', '/api/my/claims/' + encodeURIComponent(c.id) + '/record');
   const f = c.form, nb = f.neighbours || {};
   const indiv = !c.type || c.type === 'individual';
   const formRows = indiv
-    ? [['Claimant', f.name], ['Husband / wife', f.spouse], ['Family', f.familySize + ' people'], ['Village', f.village + ', ' + f.district], ['Years farmed', f.years + ' years'], ['Crops', (f.crops || []).join(', ')], ['Neighbours N · E · S · W', [nb.north, nb.east, nb.south, nb.west].join(' · ')]]
-    : [['Applicant', f.name], ['Members covered', f.familySize + ' people'], ['Village', f.village + ', ' + f.district], ['Years used', f.years + ' years'], ['Uses', (f.crops || []).join(', ')], ['Boundaries N · E · S · W', [nb.north, nb.east, nb.south, nb.west].join(' · ')]];
+    ? [['Claimant', f.name], ['Husband / wife', f.spouse], ['Family', f.familySize + ' people'], ['Village', f.village + ', ' + f.district], ['Years farmed', f.years + ' years'], ['Crops', (f.crops || []).join(', ')], ['North', nb.north], ['East', nb.east], ['South', nb.south], ['West', nb.west]]
+    : [['Applicant', f.name], ['Members covered', f.familySize + ' people'], ['Village', f.village + ', ' + f.district], ['Years used', f.years + ' years'], ['Uses', (f.crops || []).join(', ')], ['North', nb.north], ['East', nb.east], ['South', nb.south], ['West', nb.west]];
   const formEntry = c.seal.entries.find(e => e.type === 'form');
   const cs = claimStatus(c);
+  const STATE = { done: ['Done', 'green'], current: ['Now', 'terra'], upcoming: ['Coming up', 'forest'], rejected: ['Not accepted', 'red'] };
+  let sel = params.step != null ? Math.max(0, Math.min(7, +params.step)) : Math.min(c.stage, 7);
+  const docName = `${rec.caseNo}-v${rec.version}_Vana-Saakshi-case-record`;
+  const docHtml = VS.caseDocument(rec, c);
+
+  const progress = rec.steps.map(s => `<li><button class="ps ${s.state} ${s.index === sel ? 'sel' : ''}" data-step="${s.index}" aria-pressed="${s.index === sel}">
+      <span class="ps-dot">${s.state === 'done' ? icon('check', '#FBF7EE', 13, 3) : s.state === 'rejected' ? icon('x', '#fff', 12, 3) : s.index + 1}</span>
+      <span class="ps-t"><b>${esc(s.name)}</b><span>${s.at ? fmt.date(s.at) : s.state === 'upcoming' ? 'Coming up' : ''}${s.calls.length ? ` · ${s.calls.length} call${s.calls.length > 1 ? 's' : ''}` : ''}</span></span>
+      ${icon('arrow', s.index === sel ? '#B4471F' : '#B9AE96', 15, 2)}
+    </button></li>`).join('');
+
+  const stepHtml = i => {
+    const s = rec.steps[i];
+    const calls = s.calls.map(id => rec.calls.find(x => x.id === id)).filter(Boolean);
+    const seals = s.seals.map(b => rec.seals.find(x => x.block === b)).filter(Boolean);
+    return `<div class="between"><span class="label">Step ${i + 1} of 8</span><span class="spill ${STATE[s.state][1]}"><i></i>${STATE[s.state][0]}</span></div>
+      <h2 class="sp-t">${esc(s.name)}</h2>
+      ${s.at ? `<p class="sp-when">${icon('cal', '#8A7F68', 14, 2)}${s.state === 'current' ? 'Since ' : ''}${fmt.dt(s.at)}${s.by ? ' · ' + esc(s.by) : ''}</p>` : ''}
+      <p class="sp-sum">${esc(s.summary)}</p>
+      ${s.points.length ? `<ul class="sp-points">${s.points.map(x => `<li>${icon('check', '#1E7A46', 15, 2.2)}<span>${esc(x)}</span></li>`).join('')}</ul>` : ''}
+      ${calls.length ? `<h3 class="cd-h">Calls in this step</h3><div class="sp-calls">${calls.map(cl => `<a class="sp-call" href="#/call?id=${encodeURIComponent(cl.id)}&from=${c.id}">
+          ${ico(cl.direction === 'out' ? 'out' : (KIND_STYLE[cl.kind] || KIND_STYLE.unknown)[0], cl.direction === 'out' ? 'terracotta' : 'forest', 18)}
+          <span class="sp-call-m"><b>${esc(callTitle(cl))}</b><span>${fmt.dt(cl.at)} · ${fmt.dur(cl.durationSec)}${cl.language && cl.language !== 'en' ? ' · ' + langName(cl.language) : ''}${cl.docNo ? ' · ' + cl.docNo : ''}</span></span>
+          <span class="sp-call-go">Open call ${icon('arrow', '#1E3B2C', 15, 2)}</span></a>`).join('')}</div>` : ''}
+      ${seals.length ? `<h3 class="cd-h">Sealed in this step</h3><div class="sp-seals">${seals.map(x => `<div>${icon('lock', '#1E7A46', 15, 2)}<span><b>${esc(x.name)}</b><span class="mono">Block #${x.block} · ${x.contentHash.slice(0, 10)}…${x.contentHash.slice(-6)}</span></span>${pill('Sealed', 'green', 'check')}</div>`).join('')}</div>` : ''}
+      ${s.next ? `<div class="sp-next">${icon('arrow', '#B4471F', 16, 2)}<span><b>What happens next</b>${esc(s.next)}</span></div>` : ''}
+      <div class="sp-nav">
+        ${i > 0 ? `<button class="btn ghost sm" data-go="${i - 1}">${icon('back', '#1E3B2C', 14, 2)}${esc(rec.steps[i - 1].name)}</button>` : '<span></span>'}
+        ${i < 7 ? `<button class="btn ghost sm" data-go="${i + 1}">${esc(rec.steps[i + 1].name)}${icon('arrow', '#1E3B2C', 14, 2)}</button>` : ''}
+      </div>`;
+  };
+
   app.innerHTML = VS.familyShell('My claims', `
     <a class="backlink" href="#/claim">${icon('back', '#1E3B2C', 16, 2)}All claims${claims.length > 1 ? ' · ' + claims.length : ''}</a>
-    <div class="between" style="align-items:flex-end">
-      ${title(`Claim <em>${esc(c.id)}</em> <span class="spill ${cs.tone} big"><i></i>${esc(cs.label)}</span>`, `${TYPE(c)[2]} claim (${TYPE(c)[3]}) under the Forest Rights Act · filed ${c.filedVia === 'phone' ? 'by phone' : 'with the FRC'} on ${fmt.date(c.createdAt)}`)}
-      <span style="display:flex;gap:8px;flex-wrap:wrap">
-        <button class="btn ghost sm" id="hear">${icon('speaker', '#1E3B2C', 15)}Hear status</button>
-        <button class="btn primary sm" id="receipt">${icon('doc', '#FBF7EE', 15)}Receipt</button>
-      </span>
-    </div>
-    ${c.status === 'rejected' ? `<section class="card" style="border-color:#F1C3BB;background:#FFF6F3">
-      <div class="row" style="gap:20px">
-        <div class="stack" style="flex:1 1 320px;gap:10px"><span class="label" style="color:var(--red)">Not accepted · ${fmt.date(c.decision.at)}</span>
+    <header class="cp-head">
+      <div style="min-width:0">${title(`Claim <em>${esc(c.id)}</em> <span class="spill ${cs.tone} big"><i></i>${esc(cs.label)}</span>`, `${TYPE(c)[2]} claim (${TYPE(c)[3]}) under the Forest Rights Act · filed ${c.filedVia === 'phone' ? 'by phone' : 'with the FRC'} on ${fmt.date(c.createdAt)}`)}</div>
+      <div class="cp-acts"><button class="btn ghost" id="hear">${icon('speaker', '#1E3B2C', 16)}Hear status</button><button class="btn primary" id="opendoc">${icon('doc', '#FBF7EE', 16, 2)}Case record</button></div>
+    </header>
+    ${c.status === 'rejected' ? `<section class="card cp-appeal">
+        <div class="stack" style="flex:1 1 320px;gap:8px"><span class="label" style="color:var(--red)">Not accepted · ${fmt.date(c.decision.at)}</span>
           <p class="serif" style="font-size:26px;margin:0">"${esc(c.decision.reason)}"</p>
           <p class="small muted" style="margin:0">You have 60 days to appeal to the ${esc(c.decision.by)}. We can help.</p></div>
         <div class="card flat" style="flex:1 1 380px;background:var(--card)"><span class="label">Appeal · drafted for you</span>
           <p style="font-size:14px;line-height:1.6;margin:8px 0 12px">I, ${esc(f.name)} of ${esc(f.village)}, appeal the rejection of claim ${esc(c.id)}. ${/boundary/i.test(c.decision.reason) ? 'I request a fresh field visit to walk the boundary again with my neighbours as witnesses.' : 'I request that my claim and evidence be reviewed again.'}</p>
-          ${c.status === 'rejected' && !c.appeal ? `<button class="btn accent sm" id="appeal">Send appeal</button>` : pill('Appeal sent', 'green', 'check')}</div>
-      </div></section>` : ''}
-    <div class="row">
-      <section class="card" style="flex:1 1 340px" aria-label="Progress">
-        <div class="between" style="margin-bottom:16px"><span class="label">Progress</span>${pill(c.status === 'titled' ? 'Title approved' : c.status === 'rejected' ? 'Not accepted' : `Step ${c.stage + 1} of 8`, c.status === 'rejected' ? 'red' : c.status === 'titled' ? 'green' : 'terra')}</div>
-        <ol class="vtl">${timeline}</ol>
-        <div class="note">We call ${fmt.phone(c.claimantPhone)} at every step, in your language.</div>
-      </section>
-      <div class="stack" style="flex:2 1 560px;gap:22px;min-width:0">
-        <section class="card" aria-label="Claim form">
+          ${!c.appeal ? `<button class="btn accent sm" id="appeal">Send appeal</button>` : pill('Appeal sent', 'green', 'check')}</div></section>` : ''}
+    <section class="card cp-sum" aria-label="Case summary">
+      <div class="cp-sum-l"><div class="between"><span class="label">Case summary</span><span class="ai-badge">${VS.botAvatar(16)}Prepared by Saathi AI</span></div><p class="cp-sum-p">${esc(rec.summary)}</p></div>
+      <div class="cp-stats">
+        <div><b>${c.status === 'titled' ? '8/8' : c.stage + 1 + '/8'}</b><span>${c.status === 'titled' ? 'Complete' : 'Step · ' + esc(c.stageName)}</span></div>
+        <div><b>${rec.stats.days}</b><span>Day${rec.stats.days === 1 ? '' : 's'} since filing</span></div>
+        <div><b>${rec.stats.witnesses}/2</b><span>Witnesses</span></div>
+        <div><b>${rec.stats.calls}</b><span>Call${rec.stats.calls === 1 ? '' : 's'} on record</span></div>
+        <div><b>${rec.stats.sealed}</b><span>Sealed records</span></div>
+      </div>
+    </section>
+    <div class="cp-grid">
+      <div class="cp-col a">
+        <section class="card cp-prog" aria-label="Progress">
+          <div class="between"><span class="label">Progress</span><span class="small muted">Tap a step</span></div>
+          <ol class="psteps">${progress}</ol>
+          <div class="note small" style="margin-top:6px">We call ${fmt.phone(c.claimantPhone)} at every step, in your language.</div>
+        </section>
+      </div>
+      <div class="cp-col b">
+        <section class="card cp-step" id="stepbox" aria-live="polite">${stepHtml(sel)}</section>
+        <section class="card cp-form" aria-label="Claim form">
           <div class="between"><span class="label">${TYPE(c)[3]} · filled from your call</span>${c.seal.ok ? pill('Sealed · unchanged', 'green', 'check') : pill('Changed after sealing', 'red', 'x')}</div>
-          <div class="grid-kv" style="margin-top:6px">${formRows.map(([k, v]) => kv(k, esc(v))).join('')}</div>
-          <div class="between small muted" style="margin-top:14px"><span>${icon('lock', '#6B6250', 14)} Seal ${formEntry ? formEntry.expected.slice(0, 6) + '…' + formEntry.expected.slice(-6) : ''} · ${c.seal.entries.length} sealed record${c.seal.entries.length > 1 ? 's' : ''}</span><span>Something wrong? Tell your FRC member.</span></div>
+          <div class="grid-kv cp-kv">${formRows.map(([k, v]) => kv(k, esc(v))).join('')}</div>
+          <div class="between small muted" style="margin-top:12px"><span>${icon('lock', '#6B6250', 14)} Seal ${formEntry ? formEntry.expected.slice(0, 6) + '…' + formEntry.expected.slice(-6) : ''} · block #${formEntry ? formEntry.index : ''}</span><span>Something wrong? Tell your FRC member${rec.frc ? ', ' + esc(rec.frc) : ''}.</span></div>
         </section>
-        <section class="card" aria-label="Witness statements">
-          <div class="between"><span class="label">Witness statements</span><span class="small muted">${c.witnesses.length >= 2 ? 'Officers re-check them during the visit' : `${2 - c.witnesses.length} more needed · ask elders to call ${VS.state.config.tollFree}`}</span></div>
-          ${c.witnesses.length ? `<ul class="list">${c.witnesses.map(w => `<li><button class="playbtn" data-w="${w.id}" aria-label="Hear ${esc(w.name)}'s statement">${icon('play', '#FBF7EE', 13, 2, '#FBF7EE')}</button><span style="flex-grow:1"><b style="display:block;font-size:15px">Elder ${esc(w.name)}${w.age ? ', ' + esc(w.age) : ''}</b><span class="small muted">${esc(w.relation || '')} · ${fmt.date(w.at)}</span></span>${pill(w.score + '/' + w.total + ' match', w.score >= 4 ? 'green' : 'amber')}${w.inPerson === 'confirmed' ? pill('Confirmed in person', 'green', 'check') : ''}</li>`).join('')}</ul>` : '<p class="small muted">No witness statements yet.</p>'}
+        <section class="card cp-wit" aria-label="Witness statements">
+          <div class="between"><span class="label">Witness statements · ${c.witnesses.length} of 2</span><span class="small muted">${c.witnesses.length >= 2 ? 'Officers re-check them during the visit' : `Ask elders to call ${VS.state.config.tollFree}`}</span></div>
+          ${c.witnesses.length ? `<ul class="list">${c.witnesses.map(w => `<li><button class="playbtn" data-w="${w.id}" aria-label="Hear ${esc(w.name)}'s statement">${icon('play', '#FBF7EE', 13, 2, '#FBF7EE')}</button><span style="flex-grow:1"><b style="display:block;font-size:15px">Elder ${esc(w.name)}${w.age ? ', ' + esc(w.age) : ''}</b><span class="small muted">${esc(w.relation || '')} · ${fmt.date(w.at)}</span></span>${pill(w.score + '/' + w.total + ' match', w.score >= 4 ? 'green' : 'amber')}${w.inPerson === 'confirmed' ? pill('Confirmed in person', 'green', 'check') : ''}</li>`).join('')}</ul>`
+          : `<div class="wit-empty">${[0, 1].map(k => `<div><span class="wit-slot">${icon('users', '#B9AE96', 20, 2)}</span><span><b>Witness ${k + 1}</b><span>Waiting for an elder to call</span></span></div>`).join('')}</div>`}
         </section>
-        ${c.fieldVisit.status !== 'none' ? `<section class="card" aria-label="Field visit"><span class="label">Field visit</span>
-          ${c.fieldVisit.status === 'scheduled' ? `<p style="margin:8px 0 0;font-size:15px"><b>${fmt.dt(c.fieldVisit.date)}</b> with ${esc(c.fieldVisit.officer)}. Please be at your land. No papers needed.</p>`
-          : `<div class="grid-kv">${kv('Measured area', c.fieldVisit.areaAcres + ' acres')}${kv('Boundary points', c.fieldVisit.boundary.length)}${kv('Photos', c.fieldVisit.photos.length)}${kv('Officer', esc(c.fieldVisit.officer))}</div>`}</section>` : ''}
+      </div>
+      <div class="cp-col c">
+        <aside class="card cp-doc" id="docbox" aria-label="Case record">
+          <div class="between"><span class="label">Case record</span>${rec.sealOk ? pill('Sealed · original', 'green', 'check') : pill('Changed after sealing', 'red', 'x')}</div>
+          <button class="cd-thumb cp-thumb" id="preview" aria-label="Open the case record"><iframe tabindex="-1" title="Case record thumbnail" id="thumb"></iframe><span class="cd-thumb-h">${icon('eye', '#FBF7EE', 16, 2)}Preview</span></button>
+          <div class="cp-ver">${icon('clock', '#1E3B2C', 15, 2)}<span><b>Version ${rec.version}</b> · updated ${fmt.rel(rec.updatedAt).replace(' · ', ', ')}</span></div>
+          <p class="small muted" style="margin:0">This record updates by itself every time your case moves: each step, call, witness and decision is added and sealed.</p>
+          <div class="cd-ids">
+            <div><span>Record no.</span><b class="mono">${esc(rec.caseNo)}</b></div>
+            <div><span>Verification code</span><b class="mono">${esc(rec.code)}</b></div>
+            <div class="full"><span>Fingerprint (SHA-256)</span><b class="mono fp">${esc(rec.fingerprint)}</b></div>
+          </div>
+          <div class="cd-acts"><button class="btn primary" id="dl">${icon('download', '#FBF7EE', 16, 2)}Download</button><button class="btn ghost" id="pdf">${icon('doc', '#1E3B2C', 16, 2)}Save as PDF</button></div>
+          <a class="cd-check" href="#/check">${icon('shield', '#1E3B2C', 16, 2)}<span><b>Check if a record is original</b><span>Anyone can verify this document</span></span>${icon('arrow', '#1E3B2C', 16, 2)}</a>
+        </aside>
       </div>
     </div>`);
+
+  const wireStep = () => {
+    $$('[data-go]', app).forEach(b => b.onclick = () => pick(+b.dataset.go, true));
+  };
+  const pick = (i, scroll) => {
+    sel = i;
+    $('#stepbox', app).innerHTML = stepHtml(i);
+    $$('.ps', app).forEach(b => { const on = +b.dataset.step === i; b.classList.toggle('sel', on); b.setAttribute('aria-pressed', on); b.querySelector('svg:last-child').setAttribute('stroke', on ? '#B4471F' : '#B9AE96'); });
+    history.replaceState(null, '', `#/claim?id=${c.id}&step=${i}`);
+    wireStep();
+    if (scroll && matchMedia('(max-width: 900px)').matches) $('#stepbox', app).scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+  $$('.ps', app).forEach(b => b.onclick = () => pick(+b.dataset.step, true));
+  wireStep();
+  $('#thumb', app).srcdoc = docHtml;
+  $('#preview', app).onclick = () => VS.openDocument(docHtml, docName);
+  $('#opendoc', app).onclick = () => VS.openDocument(docHtml, docName);
+  $('#dl', app).onclick = () => { VS.downloadFile(docName + '.html', docHtml); toast('Case record downloaded.'); };
+  $('#pdf', app).onclick = () => VS.printDocument(docHtml);
   $('#hear', app).onclick = () => VS.voice.speak(c.statusText);
   $$('[data-w]', app).forEach(b => b.onclick = () => {
     const w = c.witnesses.find(x => x.id === b.dataset.w);
@@ -328,13 +405,6 @@ VS.route('/claim', async (app, params) => {
   });
   const ap = $('#appeal', app);
   if (ap) ap.onclick = async () => { try { await api('POST', '/api/my/appeal', { claimId: c.id }); toast('Appeal sent. Your FRC member will call you.'); VS.render(); } catch (e) { toast(e.message, true); } };
-  $('#receipt', app).onclick = () => modal(`<div id="receipt" class="stack" style="gap:12px">
-      <div class="between"><span class="brand" style="font-size:24px"><img src="img/logo.svg" alt="" style="width:28px;height:28px"><span>Vana Saakshi<span class="dot">.</span></span></span>${pill(c.seal.ok ? 'SEALED' : 'CHANGED', c.seal.ok ? 'green' : 'red')}</div>
-      <span class="label">Claim receipt · Forest Rights Act, 2006 · Form A</span>
-      <p class="serif" style="font-size:40px;margin:0;line-height:1">${esc(c.id)}</p>
-      <div>${formRows.map(([k, v]) => kv(k, esc(v))).join('')}${kv('Filed', fmt.dt(c.createdAt) + ' · ' + (c.filedVia === 'phone' ? 'by phone' : 'with FRC'))}${kv('Seal (SHA-256)', `<span class="mono">${formEntry ? formEntry.expected : ''}</span>`)}</div>
-      <p class="small muted" style="margin:0">Anyone can check this seal with the district committee. If the record is changed, the seal no longer matches.</p></div>
-      <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn ghost" data-close>Close</button><button class="btn primary" onclick="window.print()">Print / Save PDF</button></div>`);
 }, { roles: ['user'] });
 
 VS.route('/calls', async (app, params) => {

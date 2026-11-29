@@ -16,6 +16,7 @@ const modules = {
   './geo': L('geo.js'),
   './seed': L('seed.js'),
   './report': L('report.js'),
+  './caserec': L('caserec.js'),
   './story-data': L('story-data.js'),
   './groq': 'module.exports = { enabled: () => false, transcribe: async () => null, understand: async () => null, translate: async () => null };'
 };
