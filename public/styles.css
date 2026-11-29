@@ -1003,17 +1003,17 @@ body.no-scroll { overflow: hidden; }
 .cvp.t-amber { background: rgba(240,200,120,.16); color: #F0CE8A; }
 /* 8-step tracker */
 .stp { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); }
-.st { position: relative; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; }
-.st::before { content: ''; position: absolute; top: 10px; right: 50%; width: 100%; height: 2px; background: rgba(242,235,221,.16); }
-.st:first-child::before { display: none; }
-.st.done::before, .st.now::before, .st.rej::before { background: #9FD3B4; }
+.cst { position: relative; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; }
+.cst::before { content: ''; position: absolute; top: 10px; right: 50%; width: 100%; height: 2px; background: rgba(242,235,221,.16); }
+.cst:first-child::before { display: none; }
+.cst.done::before, .cst.now::before, .cst.rej::before { background: #9FD3B4; }
 .sd { position: relative; z-index: 1; width: 22px; height: 22px; border-radius: 11px; border: 2px solid rgba(242,235,221,.28); background: #1C3A28; display: inline-flex; align-items: center; justify-content: center; }
-.st.done .sd { background: #9FD3B4; border-color: #9FD3B4; }
-.st.now .sd { background: var(--peach); border-color: var(--peach); box-shadow: 0 0 0 5px rgba(233,185,143,.2); }
-.st.rej .sd { background: #E2604A; border-color: #E2604A; }
+.cst.done .sd { background: #9FD3B4; border-color: #9FD3B4; }
+.cst.now .sd { background: var(--peach); border-color: var(--peach); box-shadow: 0 0 0 5px rgba(233,185,143,.2); }
+.cst.rej .sd { background: #E2604A; border-color: #E2604A; }
 .sl { font-size: 11.5px; line-height: 1.25; color: #8FA798; }
-.st.done .sl { color: #C9D5CC; }
-.st.now .sl, .st.rej .sl { color: var(--paper); font-weight: 600; }
+.cst.done .sl { color: #C9D5CC; }
+.cst.now .sl, .cst.rej .sl { color: var(--paper); font-weight: 600; }
 .cv-kv { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
 .cv-kv span { display: flex; flex-direction: column; gap: 2px; font-size: 14px; font-weight: 500; padding: 10px 12px; border-radius: 12px; background: rgba(242,235,221,.06); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .cv-kv em { font-style: normal; font-size: 11px; letter-spacing: 1px; text-transform: uppercase; color: #9FB5A6; font-weight: 600; }
@@ -1028,9 +1028,9 @@ body.no-scroll { overflow: hidden; }
   .cv-id { font-size: 26px; }
   .cv-top { flex-wrap: wrap; }
   .sl { display: none; }
-  .st.now .sl, .st.rej .sl { display: none; }
+  .cst.now .sl, .cst.rej .sl { display: none; }
   .sd { width: 18px; height: 18px; border-radius: 9px; }
-  .st::before { top: 8px; }
+  .cst::before { top: 8px; }
   .cv-kv { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cov-list { overflow: visible; margin: 0; padding: 0; }
 }
@@ -1050,7 +1050,7 @@ body.no-scroll { overflow: hidden; }
   .cov-list.many .cvp { height: 26px; font-size: 12px; padding: 0 10px; }
   .cov-list.many .sl { display: none; }
   .cov-list.many .sd { width: 18px; height: 18px; }
-  .cov-list.many .st::before { top: 8px; }
+  .cov-list.many .cst::before { top: 8px; }
   .cov-list.many .cv-foot { padding-top: 10px; font-size: 12.5px; }
   .cov-list.many .cv-go { width: 26px; height: 26px; }
 }
@@ -1181,8 +1181,8 @@ body.no-scroll { overflow: hidden; }
 }
 /* half-width cards: only the current step is named, so labels never collide */
 .cov-list.two .stp .sl, .cov-list.slide .stp .sl { visibility: hidden; white-space: nowrap; }
-.cov-list.two .st.now .sl, .cov-list.two .st.rej .sl, .cov-list.slide .st.now .sl, .cov-list.slide .st.rej .sl { visibility: visible; font-size: 11.5px; }
-.cov-list.two .st:last-child.done .sl, .cov-list.slide .st:last-child.done .sl { visibility: visible; }
+.cov-list.two .cst.now .sl, .cov-list.two .cst.rej .sl, .cov-list.slide .cst.now .sl, .cov-list.slide .cst.rej .sl { visibility: visible; font-size: 11.5px; }
+.cov-list.two .cst:last-child.done .sl, .cov-list.slide .cst:last-child.done .sl { visibility: visible; }
 /* thumbnails of documents: always centred */
 .cd-thumb iframe { left: 50%; margin-left: 0; transform: translateX(-50%) scale(.42); transform-origin: top center; }
 .cp-thumb iframe { transform: translateX(-50%) scale(.38); }
@@ -1266,3 +1266,26 @@ body.no-scroll { overflow: hidden; }
 .lp-e { font-size: 12px; color: var(--label); }
 .lp-ck { position: absolute; top: 8px; right: 8px; width: 22px; height: 22px; border-radius: 11px; background: var(--forest); display: inline-flex; align-items: center; justify-content: center; }
 @media (max-width: 640px) { .lp-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .lp { height: 72px; } }
+
+/* ---------- officer claim page ---------- */
+button.sp-call { width: 100%; font: inherit; text-align: left; cursor: pointer; }
+.of-fam { display: flex; flex-direction: column; gap: 6px; }
+.of-fam .pf-frc { padding: 6px 0 8px; }
+.of-kv { display: flex; justify-content: space-between; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 13.5px; }
+.of-kv span { color: var(--label); }
+.ow { padding: 14px 0; border-bottom: 1px solid var(--line); }
+.ow:last-child { border-bottom: 0; padding-bottom: 0; }
+.ow b { font-size: 15.5px; }
+.ow-flag { display: flex; gap: 8px; align-items: center; margin-top: 10px; padding: 9px 12px; border-radius: 10px; background: var(--amber-bg); color: var(--amber); font-size: 13px; font-weight: 500; }
+.ow-t { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13.5px; }
+.ow-t td { padding: 8px 10px 8px 0; border-top: 1px dashed var(--line); vertical-align: top; }
+.ow-t td:first-child { width: 42%; color: var(--muted); }
+.ow-t td:last-child { width: 96px; text-align: right; white-space: nowrap; }
+.ow-t .ok, .ow-t .no { display: inline-flex; gap: 4px; align-items: center; font-weight: 600; font-size: 12.5px; }
+.ow-t .ok { color: var(--green); } .ow-t .no { color: var(--red); }
+@media (max-width: 900px) {
+  .of-fam { order: 3; }
+  .ow-t td:first-child { width: auto; display: block; border: 0; padding-bottom: 0; }
+  .ow-t tr { display: block; border-top: 1px dashed var(--line); padding: 6px 0; }
+  .ow-t td { border: 0; }
+}

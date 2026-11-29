@@ -90,7 +90,7 @@ VS.route('/home', async (app) => {
       let cls = i < c.stage ? 'done' : i === c.stage ? 'now' : '';
       if (c.status === 'titled') cls = 'done';
       if (c.status === 'rejected' && i === c.stage) cls = 'rej';
-      return `<li class="st ${cls}"><span class="sd">${cls === 'done' ? icon('check', '#16301F', 12, 3) : cls === 'rej' ? icon('x', '#fff', 11, 3) : ''}</span><span class="sl">${s}</span></li>`;
+      return `<li class="cst ${cls}"><span class="sd">${cls === 'done' ? icon('check', '#16301F', 12, 3) : cls === 'rej' ? icon('x', '#fff', 11, 3) : ''}</span><span class="sl">${s}</span></li>`;
     }).join('')}</ol>`;
   const covCard = c => {
     const s = claimStatus(c), ty = TYPE(c);

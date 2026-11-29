@@ -69,6 +69,161 @@ function nextSunday() {
   const d = new Date(); d.setDate(d.getDate() + ((7 - d.getDay()) % 7 || 7)); d.setHours(10, 0, 0, 0); return d;
 }
 
+// ---------------- One claim, in full: for the FRC member (and other officers)
+const OFF_KIND = { claim: 'Claim call', witness: 'Witness call', callback: 'Update call', status: 'Status call', scheme: 'Schemes', price: 'Prices', health: 'Health', complaint: 'Complaint', emergency: 'Emergency', unknown: 'Call' };
+function officerCallModal(cl, docNo) {
+  modal(`<div class="between"><h2 class="h" style="margin:0">${esc(cl.summary || 'Call')}</h2><button class="btn ghost sm" data-close>Close</button></div>
+    <p class="small muted" style="margin:4px 0 10px">${fmt.dt(cl.at)} · ${fmt.dur(cl.durationSec)} · ${fmt.phone(cl.phone)}${cl.language && cl.language !== 'en' ? ' · ' + ({ ta: 'Tamil', hi: 'Hindi', te: 'Telugu', kn: 'Kannada', ml: 'Malayalam' }[cl.language] || cl.language) : ''}${docNo ? ' · sealed as ' + esc(docNo) : ''}</p>
+    <div class="msgs" style="max-height:62vh">${(cl.transcript || []).map(x => x.who === 'ai' ? `<div class="msg-ai"><span class="b">AI</span><span class="x">${esc(x.text)}</span></div>` : x.who === 'caller' ? `<div class="msg-me">${esc(x.text)}</div>` : `<div class="ev ${x.type || ''}">${esc(x.text)}</div>`).join('')}</div>`);
+}
+
+VS.route('/case/:id', async (app, params, id) => {
+  const u = VS.state.user;
+  const back = u.role === 'frc' ? ['#/frc', 'Village claims'] : u.role === 'field' ? ['#/field', 'Field visits'] : u.role === 'admin' ? ['#/admin', 'Admin'] : ['#/committee', 'Review queue'];
+  app.innerHTML = VS.officerShell(back[1], '<p class="muted">Loading…</p>');
+  const rec = await api('GET', '/api/claims/' + encodeURIComponent(id) + '/record');
+  const c = rec.claim, f = c.form, nb = f.neighbours || {};
+  const need = Math.max(0, 2 - c.witnesses.length);
+  const STATE = { done: ['Done', 'green'], current: ['Now', 'terra'], upcoming: ['Coming up', 'forest'], rejected: ['Not accepted', 'red'] };
+  const statusPill = c.status === 'titled' ? ['Title approved', 'green'] : c.status === 'rejected' ? ['Not accepted', 'red'] : !rec.sealOk ? ['Record changed', 'red'] : c.stage === 2 ? [`Needs ${need} witness${need === 1 ? '' : 'es'}`, 'terra'] : c.stage === 4 ? ['Ready for Gram Sabha', 'terra'] : ['In progress', 'forest'];
+  const offNext = s => {
+    if (s.state !== 'current') return s.next && s.state !== 'upcoming' ? s.next : '';
+    if (s.index === 2) return `${need} more witness${need === 1 ? '' : 'es'} needed. Elders call ${VS.state.config.tollFree} and say "witness for ${c.id.slice(3)}". You can remind the family: they get a call.`;
+    if (s.index === 3) return c.fieldVisit.status === 'scheduled' ? `Field visit on ${fmt.dt(c.fieldVisit.date)} with ${c.fieldVisit.officer}. Please be there with the family.` : 'The field officer will fix a date to walk the land with the family.';
+    if (s.index === 4) return 'Place this claim before the Gram Sabha and record the decision here.';
+    return 'With the committee. The family is called as soon as they decide.';
+  };
+  let sel = params.step != null ? Math.max(0, Math.min(7, +params.step)) : Math.min(c.stage, 7);
+  const docName = `${rec.caseNo}-v${rec.version}_Vana-Saakshi-case-record`;
+  const docHtml = VS.caseDocument(rec, c);
+  const formEntry = c.seal.entries.find(e => e.type === 'form');
+
+  const stepHtml = i => {
+    const s = rec.steps[i];
+    const calls = s.calls.map(cid => rec.calls.find(x => x.id === cid)).filter(Boolean);
+    const seals = s.seals.map(b => rec.seals.find(x => x.block === b)).filter(Boolean);
+    const next = offNext(s);
+    return `<div class="between"><span class="label">Step ${i + 1} of 8</span><span class="spill ${STATE[s.state][1]}"><i></i>${STATE[s.state][0]}</span></div>
+      <h2 class="sp-t">${esc(s.name)}</h2>
+      ${s.at ? `<p class="sp-when">${icon('cal', '#8A7F68', 14, 2)}${s.state === 'current' ? 'Since ' : ''}${fmt.dt(s.at)}${s.by ? ' · ' + esc(s.by) : ''}</p>` : ''}
+      <p class="sp-sum">${esc(s.summary)}</p>
+      ${s.points.length ? `<ul class="sp-points">${s.points.map(x => `<li>${icon('check', '#1E7A46', 15, 2.2)}<span>${esc(x)}</span></li>`).join('')}</ul>` : ''}
+      ${calls.length ? `<h3 class="cd-h">Calls in this step</h3><div class="sp-calls">${calls.map(cl => `<button class="sp-call" data-call="${cl.id}">
+          ${ico(cl.direction === 'out' ? 'out' : cl.kind === 'witness' ? 'users' : 'in', cl.direction === 'out' ? 'terracotta' : 'forest', 18)}
+          <span class="sp-call-m"><b>${esc(cl.summary)}</b><span>${fmt.dt(cl.at)} · ${fmt.dur(cl.durationSec)} · ${esc(OFF_KIND[cl.kind] || 'Call')}${cl.docNo ? ' · ' + cl.docNo : ''}</span></span>
+          <span class="sp-call-go">Read call ${icon('arrow', '#1E3B2C', 15, 2)}</span></button>`).join('')}</div>` : ''}
+      ${seals.length ? `<h3 class="cd-h">Sealed in this step</h3><div class="sp-seals">${seals.map(x => `<div>${icon('lock', '#1E7A46', 15, 2)}<span><b>${esc(x.name)}</b><span class="mono">Block #${x.block} · ${x.contentHash.slice(0, 10)}…${x.contentHash.slice(-6)}</span></span>${pill('Sealed', 'green', 'check')}</div>`).join('')}</div>` : ''}
+      ${next ? `<div class="sp-next">${icon('arrow', '#B4471F', 16, 2)}<span><b>${s.state === 'current' ? 'What to do now' : 'Next'}</b>${esc(next)}</span></div>` : ''}
+      <div class="sp-nav">
+        ${i > 0 ? `<button class="btn ghost sm" data-go="${i - 1}">${icon('back', '#1E3B2C', 14, 2)}${esc(rec.steps[i - 1].name)}</button>` : '<span></span>'}
+        ${i < 7 ? `<button class="btn ghost sm" data-go="${i + 1}">${esc(rec.steps[i + 1].name)}${icon('arrow', '#1E3B2C', 14, 2)}</button>` : ''}
+      </div>`;
+  };
+
+  const progress = rec.steps.map(s => `<li><button class="ps ${s.state} ${s.index === sel ? 'sel' : ''}" data-step="${s.index}" aria-pressed="${s.index === sel}">
+      <span class="ps-dot">${s.state === 'done' ? icon('check', '#FBF7EE', 13, 3) : s.state === 'rejected' ? icon('x', '#fff', 12, 3) : s.index + 1}</span>
+      <span class="ps-t"><b>${esc(s.name)}</b><span>${s.at ? fmt.date(s.at) : 'Coming up'}${s.calls.length ? ` · ${s.calls.length} call${s.calls.length > 1 ? 's' : ''}` : ''}</span></span>
+      ${icon('arrow', s.index === sel ? '#B4471F' : '#B9AE96', 15, 2)}</button></li>`).join('');
+
+  const witnessHtml = c.witnesses.length ? c.witnesses.map(w => `<div class="ow">
+      <div class="between"><span><b>${esc(w.name)}${w.age ? ', ' + esc(w.age) : ''}</b><span class="small muted" style="display:block">${esc(w.relation || 'Elder')} · ${esc(w.village || f.village)} · ${fmt.phone(w.phone)} · ${fmt.date(w.at)}</span></span>
+        <span style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">${pill(w.score + '/' + w.total + ' match', w.score >= 4 ? 'green' : 'amber')}${w.inPerson === 'confirmed' ? pill('Confirmed in person', 'green', 'check') : ''}</span></div>
+      ${(w.flags || []).length ? `<div class="ow-flag">${icon('flag', '#8A5A12', 15, 2)}${w.flags.map(esc).join(' · ')}</div>` : ''}
+      <table class="ow-t"><tbody>${(w.answers || []).map(a => `<tr><td>${esc(a.q)}</td><td>${esc(a.said)}</td><td>${a.match ? `<span class="ok">${icon('check', '#1E7A46', 14, 2.4)}Matches</span>` : `<span class="no">${icon('x', '#B42318', 14, 2.4)}Differs</span>`}</td></tr>`).join('')}</tbody></table>
+    </div>`).join('')
+    : `<div class="wit-empty">${[0, 1].map(k => `<div><span class="wit-slot">${icon('users', '#B9AE96', 20, 2)}</span><span><b>Witness ${k + 1}</b><span>No elder has called yet</span></span></div>`).join('')}</div>`;
+
+  const acts = [
+    c.status === 'active' && c.stage === 2 && u.role === 'frc' ? `<button class="btn ghost" id="remind">${icon('out', '#1E3B2C', 16, 2)}Remind family</button>` : '',
+    c.status === 'active' && c.stage === 4 && u.role === 'frc' ? `<button class="btn accent" id="gsrec">${icon('vote', '#FBF7EE', 16, 2)}Record Gram Sabha</button>` : '',
+    u.role === 'committee' ? `<a class="btn ghost" href="#/review/${c.id}">${icon('shield', '#1E3B2C', 16, 2)}Review &amp; decide</a>` : '',
+    u.role === 'field' && c.stage === 3 ? `<a class="btn ghost" href="#/field/${c.id}">${icon('map', '#1E3B2C', 16, 2)}Field visit</a>` : '',
+    `<button class="btn primary" id="opendoc">${icon('doc', '#FBF7EE', 16, 2)}Case record</button>`
+  ].join('');
+
+  app.innerHTML = VS.officerShell(back[1], `
+    <a class="backlink" href="${back[0]}">${icon('back', '#1E3B2C', 16, 2)}${back[1]}</a>
+    <header class="cp-head">
+      <div style="min-width:0">${title(`Claim <em>${esc(c.id)}</em> <span class="spill ${statusPill[1]} big"><i></i>${esc(statusPill[0])}</span>`, `${esc(f.name)} · ${esc(f.village)}, ${esc(f.district)} · ${c.type === 'community' ? 'Community rights (Form B)' : c.type === 'cfr' ? 'Forest resource (Form C)' : 'Individual land (Form A)'} · filed ${c.filedVia === 'phone' ? 'by phone' : 'by FRC'} on ${fmt.date(c.createdAt)}`)}</div>
+      <div class="cp-acts">${acts}</div>
+    </header>
+    <section class="card cp-sum" aria-label="Case summary">
+      <div class="cp-sum-l"><div class="between"><span class="label">Case summary</span><span class="ai-badge">${VS.botAvatar(16)}Prepared by Saathi AI</span></div><p class="cp-sum-p">${esc(rec.summary)}</p></div>
+      <div class="cp-stats">
+        <div><b>${c.status === 'titled' ? '8/8' : c.stage + 1 + '/8'}</b><span>${c.status === 'titled' ? 'Complete' : 'Step · ' + esc(c.stageName)}</span></div>
+        <div><b>${c.days}</b><span>Day${c.days === 1 ? '' : 's'} at this step</span></div>
+        <div><b>${c.witnesses.length}/2</b><span>Witnesses</span></div>
+        <div><b>${rec.stats.calls}</b><span>Call${rec.stats.calls === 1 ? '' : 's'} on record</span></div>
+        <div><b>${rec.stats.sealed}</b><span>Sealed records</span></div>
+      </div>
+    </section>
+    <div class="cp-grid">
+      <div class="cp-col a">
+        <section class="card cp-prog" aria-label="Progress">
+          <div class="between"><span class="label">Progress</span><span class="small muted">Tap a step</span></div>
+          <ol class="psteps">${progress}</ol>
+        </section>
+        <section class="card of-fam" aria-label="The family">
+          <span class="label">The family</span>
+          <div class="pf-frc"><span class="avatar" style="width:48px;height:48px;font-size:22px">${esc(f.name[0])}</span><span><b>${esc(f.name)}</b><span>${f.spouse && f.spouse !== 'None' ? 'With ' + esc(f.spouse) + ' · ' : ''}${f.familySize} people</span></span></div>
+          <div class="of-kv"><span>Phone</span><b>${fmt.phone(c.claimantPhone)}</b></div>
+          <div class="of-kv"><span>Village</span><b>${esc(f.village)}</b></div>
+          <div class="of-kv"><span>Registered</span><b>${rec.family && rec.family.createdBy === 'phone line' ? 'By phone call' : 'In the app'}</b></div>
+          <a class="btn ghost" href="tel:+91${c.claimantPhone}" style="margin-top:6px">${icon('phone', '#1E3B2C', 16, 2)}Call ${esc(f.name)}</a>
+        </section>
+      </div>
+      <div class="cp-col b">
+        <section class="card cp-step" id="stepbox" aria-live="polite">${stepHtml(sel)}</section>
+        <section class="card cp-form" aria-label="Claim form">
+          <div class="between"><span class="label">Claim form · filled from the call</span>${c.seal.ok ? pill('Sealed · unchanged', 'green', 'check') : pill('Changed after sealing', 'red', 'x')}</div>
+          <div class="grid-kv cp-kv">${[['Claimant', f.name], ['Husband / wife', f.spouse], ['Family', f.familySize + ' people'], ['Village', f.village + ', ' + f.district], ['Years farmed', f.years + ' years'], ['Crops', (f.crops || []).join(', ')], ['North', nb.north], ['East', nb.east], ['South', nb.south], ['West', nb.west]].map(([k, v]) => kv(k, esc(v))).join('')}</div>
+          <div class="small muted" style="margin-top:12px">${icon('lock', '#6B6250', 14)} Seal ${formEntry ? formEntry.expected.slice(0, 6) + '…' + formEntry.expected.slice(-6) + ' · block #' + formEntry.index : ''}</div>
+        </section>
+        <section class="card cp-wit" aria-label="Witness statements">
+          <div class="between"><span class="label">Witness statements · ${c.witnesses.length} of 2</span><span class="small muted">Answers are compared with the claim form</span></div>
+          ${witnessHtml}
+        </section>
+        ${c.fieldVisit.status !== 'none' ? `<section class="card"><span class="label">Field visit</span><div class="grid-kv cp-kv">${c.fieldVisit.status === 'scheduled' ? kv('Date', fmt.dt(c.fieldVisit.date)) + kv('Officer', esc(c.fieldVisit.officer)) + kv('Status', 'Scheduled') : kv('Measured', c.fieldVisit.areaAcres + ' acres') + kv('Boundary points', c.fieldVisit.boundary.length) + kv('Photos', c.fieldVisit.photos.length) + kv('Officer', esc(c.fieldVisit.officer)) + kv('Done', fmt.date(c.fieldVisit.doneAt))}</div>${c.fieldVisit.report ? `<p class="small" style="margin:10px 0 0">${esc(c.fieldVisit.report)}</p>` : ''}</section>` : ''}
+      </div>
+      <div class="cp-col c">
+        <aside class="card cp-doc" aria-label="Case record">
+          <div class="between"><span class="label">Case record</span>${rec.sealOk ? pill('Sealed · original', 'green', 'check') : pill('Changed after sealing', 'red', 'x')}</div>
+          <button class="cd-thumb cp-thumb" id="preview" aria-label="Open the case record"><iframe tabindex="-1" title="Case record thumbnail" id="thumb"></iframe><span class="cd-thumb-h">${icon('eye', '#FBF7EE', 16, 2)}Preview</span></button>
+          <div class="cp-ver">${icon('clock', '#1E3B2C', 15, 2)}<span><b>Version ${rec.version}</b> · updates by itself as the case moves</span></div>
+          <div class="cd-ids">
+            <div><span>Record no.</span><b class="mono">${esc(rec.caseNo)}</b></div>
+            <div><span>Verification code</span><b class="mono">${esc(rec.code)}</b></div>
+            <div class="full"><span>Ledger</span><b>${rec.stats.sealed} sealed records · chain ${rec.chainOk ? 'intact' : 'broken'}</b></div>
+          </div>
+          <div class="cd-acts"><button class="btn primary" id="dl">${icon('download', '#FBF7EE', 16, 2)}Download</button><button class="btn ghost" id="pdf">${icon('doc', '#1E3B2C', 16, 2)}Save as PDF</button></div>
+          <a class="cd-check" href="#/check">${icon('shield', '#1E3B2C', 16, 2)}<span><b>Check a record</b><span>Is a copy original or changed?</span></span>${icon('arrow', '#1E3B2C', 16, 2)}</a>
+        </aside>
+      </div>
+    </div>`);
+
+  const wire = () => {
+    $$('[data-go]', app).forEach(b => b.onclick = () => pick(+b.dataset.go, true));
+    $$('[data-call]', app).forEach(b => b.onclick = () => { const cl = (c.calls || []).find(x => x.id === b.dataset.call); const r = rec.calls.find(x => x.id === b.dataset.call); if (cl) officerCallModal(cl, r && r.docNo); });
+  };
+  const pick = (i, scroll) => {
+    sel = i;
+    $('#stepbox', app).innerHTML = stepHtml(i);
+    $$('.ps', app).forEach(b => { const on = +b.dataset.step === i; b.classList.toggle('sel', on); b.setAttribute('aria-pressed', on); b.querySelector('svg:last-child').setAttribute('stroke', on ? '#B4471F' : '#B9AE96'); });
+    history.replaceState(null, '', `#/case/${c.id}?step=${i}`);
+    wire();
+    if (scroll && matchMedia('(max-width: 900px)').matches) $('#stepbox', app).scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+  $$('.ps', app).forEach(b => b.onclick = () => pick(+b.dataset.step, true));
+  wire();
+  $('#thumb', app).srcdoc = docHtml;
+  $('#preview', app).onclick = () => VS.openDocument(docHtml, docName);
+  $('#opendoc', app).onclick = () => VS.openDocument(docHtml, docName);
+  $('#dl', app).onclick = () => { VS.downloadFile(docName + '.html', docHtml); toast('Case record downloaded.'); };
+  $('#pdf', app).onclick = () => VS.printDocument(docHtml);
+  const rm = $('#remind', app); if (rm) rm.onclick = async () => { try { await api('POST', `/api/claims/${c.id}/remind`); toast('The family will get a call to remind them'); } catch (e) { toast(e.message, true); } };
+  const gs = $('#gsrec', app); if (gs) gs.onclick = () => gramSabhaModal({ id: c.id, name: f.name, witnesses: c.witnesses, visit: { areaAcres: c.fieldVisit.areaAcres } });
+}, { roles: ['frc', 'field', 'committee', 'admin'] });
+
 // ---------------- FRC member
 VS.route('/frc', async (app) => {
   app.innerHTML = VS.officerShell('Village claims', '<p class="muted">Loading…</p>');
@@ -109,8 +264,8 @@ VS.route('/frc', async (app) => {
           <ul class="list" style="margin-top:6px">${activity.slice(0, 6).map(a => `<li style="font-size:14px;align-items:flex-start;padding:9px 0"><span><span style="display:block">${esc(a.text)}</span><span class="small muted">${fmt.rel(a.at)}</span></span></li>`).join('') || '<li class="small muted" style="padding:9px 0">Nothing yet.</li>'}</ul></div>
       </aside>
     </div>`);
-  $$('tr[data-id]', app).forEach(r => r.onclick = async e => { if (e.target.closest('button')) return; const { claim } = await api('GET', '/api/claims/' + r.dataset.id); claimModal(claim); });
-  $$('[data-open]', app).forEach(b => b.onclick = async () => { const { claim } = await api('GET', '/api/claims/' + b.dataset.open); claimModal(claim); });
+  $$('tr[data-id]', app).forEach(r => r.onclick = e => { if (e.target.closest('button')) return; VS.go('#/case/' + r.dataset.id); });
+  $$('[data-open]', app).forEach(b => b.onclick = () => VS.go('#/case/' + b.dataset.open));
   $$('[data-remind]', app).forEach(b => b.onclick = async () => { try { await api('POST', `/api/claims/${b.dataset.remind}/remind`); toast('The family will get a call to remind them'); } catch (e) { toast(e.message, true); } });
   $$('[data-gs]', app).forEach(b => b.onclick = () => gramSabhaModal(claims.find(c => c.id === b.dataset.gs)));
 }, { roles: ['frc'] });
