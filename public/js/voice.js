@@ -10,7 +10,7 @@
     canListen() { return Boolean((VS.state.config.groq && navigator.mediaDevices && window.MediaRecorder) || SR); },
     engineName() { return VS.state.config.groq ? 'Groq Whisper' : SR ? 'browser speech recognition' : 'typing only'; },
 
-    speak(text, lang) {
+    speak(text, lang, opts = {}) {
       return new Promise(resolve => {
         if (!text) return resolve();
         if (voice.muted || !window.speechSynthesis) return setTimeout(resolve, Math.min(2500, 300 + text.length * 18));
@@ -20,7 +20,8 @@
         u.lang = locale;
         const voices = speechSynthesis.getVoices();
         u.voice = voices.find(v => v.lang === locale) || voices.find(v => v.lang && v.lang.startsWith(locale.slice(0, 2))) || voices.find(v => v.lang === 'en-IN') || null;
-        u.rate = 0.98;
+        u.rate = opts.rate || 0.98;
+        if (opts.pitch) u.pitch = opts.pitch;
         let done = false;
         const finish = () => { if (!done) { done = true; clearTimeout(t); resolve(); } };
         const t = setTimeout(finish, 1500 + text.length * 85);

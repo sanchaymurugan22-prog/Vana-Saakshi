@@ -70,11 +70,12 @@ With a key, speech-to-text uses **Groq Whisper** (works for Tamil, Hindi and oth
 
 ### Demo accounts
 
-The app starts empty: no families, claims or calls. Officer accounts are pre-made. Sign-in uses a one-time code. There's no SMS gateway in the prototype, so the code is shown on screen and read aloud.
+The story so far: Sanchay from Sholur called the toll-free line and filed claim VS-1001. Calling the line registers the caller's number, so he can sign in. Officer accounts are pre-made. Sign-in uses a one-time code. There's no SMS gateway in the prototype, so the code is shown on screen and filled in for you.
 
 | Role | Phone |
 |---|---|
-| Family | Create an account with any number |
+| Family · Sanchay (filed claim VS-1001 by phone) | 98430 12345 |
+| New family | Create an account with any number |
 | FRC member (Sholur) | 90000 00002 |
 | Field officer | 90000 00003 |
 | Committee officer | 90000 00004 |
@@ -105,6 +106,15 @@ npm test
 This runs the whole process through the API: a claim call with a misheard answer and keypad fallback, two witnesses, the callback, the field report, the Gram Sabha quorum check, both committees, tamper detection, restore and title, families-only sign-up, admin-created officers, and the emergency and status calls.
 
 ---
+
+
+### Sealed call records
+
+Every call is sealed into the ledger (SHA-256, chained to the block before) the moment it ends.
+In **My calls**, tap a call to see a plain-language report of what happened, listen to it again,
+and preview, download or save as PDF its **certified call record**. Anyone can check a record at
+`#/check`: upload the downloaded file, or type the record number and verification code printed on it.
+Change even one letter and the check shows exactly what was changed.
 
 ## How it's built
 

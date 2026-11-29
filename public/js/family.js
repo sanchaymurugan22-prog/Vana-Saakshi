@@ -145,14 +145,103 @@ function callTitle(cl) {
   return cl.summary || 'Call';
 }
 
+// Status of a claim as one word + colour, used on tiles and filters
+function claimStatus(c) {
+  if (!c.seal.ok) return { key: 'changed', group: 'action', label: 'Record changed', tone: 'red' };
+  if (c.status === 'titled') return { key: 'approved', group: 'approved', label: 'Title approved', tone: 'green' };
+  if (c.status === 'rejected') return c.appeal ? { key: 'appeal', group: 'progress', label: 'Appeal sent', tone: 'amber' } : { key: 'rejected', group: 'rejected', label: 'Not accepted', tone: 'red' };
+  if (c.stage === 2) { const n = Math.max(0, 2 - c.witnesses.length); return { key: 'action', group: 'action', label: `Needs ${n} witness${n === 1 ? '' : 'es'}`, tone: 'terra' }; }
+  if (c.stage === 3 && c.fieldVisit.status === 'scheduled') return { key: 'action', group: 'action', label: 'Field visit ' + fmt.short(c.fieldVisit.date), tone: 'terra' };
+  return { key: 'progress', group: 'progress', label: 'In progress', tone: 'forest' };
+}
+function claimNext(c) {
+  if (!c.seal.ok) return 'The record was changed after sealing. Your FRC member has been told.';
+  if (c.status === 'titled') return 'Collect your land title at the next Gram Sabha.';
+  if (c.status === 'rejected') return c.appeal ? 'Your appeal is with the committee.' : 'You can appeal within 60 days. We draft it for you.';
+  if (c.stage === 2) { const n = Math.max(0, 2 - c.witnesses.length); return `Ask ${n} village elder${n === 1 ? '' : 's'} to call ${VS.state.config.tollFree} and give witness.`; }
+  if (c.stage === 3 && c.fieldVisit.status === 'scheduled') return `Be at your land on ${fmt.dt(c.fieldVisit.date)}.`;
+  if (c.stage === 3) return 'Officers will fix a date to visit your land. We will call you.';
+  return c.statusText || 'We will call you when there is news.';
+}
+
+function claimsList(app, claims, params) {
+  const GROUPS = [['all', 'All claims'], ['action', 'Action needed'], ['progress', 'In progress'], ['approved', 'Approved'], ['rejected', 'Not accepted']];
+  const FORMS = [['all', 'All forms'], ['A', 'Form A · Individual land'], ['B', 'Form B · Community rights'], ['C', 'Form C · Forest resource']];
+  const SORTS = [['urgent', 'Most urgent first'], ['new', 'Newest first'], ['old', 'Oldest first']];
+  const st = { q: params.q || '', group: params.s || 'all', form: 'all', sort: 'urgent', open: false };
+  const formOf = c => TYPE(c)[3].slice(-1);
+  const count = g => claims.filter(c => g === 'all' || claimStatus(c).group === g).length;
+  const tile = c => {
+    const s = claimStatus(c), ty = TYPE(c);
+    return `<a class="ctile t-${s.tone}" href="#/claim?id=${c.id}" aria-label="${c.id}, ${esc(s.label)}">
+      <div class="ctile-top"><span class="ctile-id">${esc(c.id)}</span><span class="spill ${s.tone}"><i></i>${esc(s.label)}</span></div>
+      <div class="ctile-type">${icon(ty[0], '#6B6250', 15, 2)}${ty[2]} · ${ty[3]}</div>
+      <div class="ctile-who">${esc(c.form.name)} · ${esc(c.form.village)}</div>
+      ${segbar(c)}
+      <div class="ctile-step"><b>${c.status === 'titled' ? 'Complete' : c.status === 'rejected' ? 'Decision made' : `Step ${c.stage + 1} of 8`}</b><span>${c.status === 'titled' ? 'Title' : esc(c.stageName)}${c.status === 'active' ? ' · day ' + c.days : ''}</span></div>
+      <p class="ctile-next">${esc(claimNext(c))}</p>
+      <div class="ctile-foot"><span>Filed ${fmt.date(c.createdAt)} ${c.filedVia === 'phone' ? 'by phone' : 'with FRC'}</span><span class="ctile-open">Open ${icon('arrow', '#1E3B2C', 15, 2)}</span></div>
+    </a>`;
+  };
+  const results = () => {
+    const q = st.q.trim().toUpperCase().replace(/\s/g, '');
+    const qn = q.replace(/^VS-?/, '');
+    let list = claims.filter(c => (st.group === 'all' || claimStatus(c).group === st.group) && (st.form === 'all' || formOf(c) === st.form)
+      && (!q || c.id.replace('-', '').includes(q.replace('-', '')) || c.id.slice(3).includes(qn) || c.form.village.toUpperCase().includes(q)));
+    list = list.sort((a, b) => st.sort === 'new' ? b.createdAt.localeCompare(a.createdAt) : st.sort === 'old' ? a.createdAt.localeCompare(b.createdAt) : URGENCY(a) - URGENCY(b));
+    return list;
+  };
+  const activeCount = () => (st.group !== 'all') + (st.form !== 'all') + (st.sort !== 'urgent');
+  const drawGrid = () => {
+    const list = results();
+    $('#cgrid', app).innerHTML = list.length ? list.map(tile).join('')
+      : `<div class="card cempty"><b>No claims match${st.q ? ' "' + esc(st.q) + '"' : ''}.</b><span>Try another claim number, or clear the filters.</span><button class="btn ghost sm" id="clear">Clear search and filters</button></div>`;
+    $('#ccount', app).textContent = `Showing ${list.length} of ${claims.length} claim${claims.length === 1 ? '' : 's'}`;
+    const cl = $('#clear', app); if (cl) cl.onclick = () => { Object.assign(st, { q: '', group: 'all', form: 'all', sort: 'urgent' }); draw(); };
+  };
+  const draw = () => {
+    app.innerHTML = VS.familyShell('My claims', `
+      <div class="between" style="align-items:flex-end">${title('My <em>claims</em>', `${claims.length} claim${claims.length === 1 ? '' : 's'} on ${fmt.phone(VS.state.user.phone)} · tap a claim to see everything about it`)}
+        <a class="btn accent" href="#/phone">${icon('phone', '#FBF7EE', 16, 2)}File a new claim</a></div>
+      <div class="cbar">
+        <label class="csearch">${icon('search', '#6B6250', 18, 2)}<input id="q" type="search" placeholder="Search by claim ID, e.g. VS-1001" value="${esc(st.q)}" aria-label="Search claims by claim ID">${st.q ? `<button type="button" class="csearch-x" id="qx" aria-label="Clear search">${icon('x', '#6B6250', 16, 2)}</button>` : ''}</label>
+        <div class="fwrap">
+          <button class="btn ghost cfilter ${activeCount() ? 'on' : ''}" id="fbtn" aria-expanded="${st.open}">${icon('filter', activeCount() ? '#FBF7EE' : '#1E3B2C', 17, 2)}<span class="cf-t">Filter</span>${activeCount() ? `<span class="fbadge">${activeCount()}</span>` : ''}</button>
+          ${st.open ? `<div class="fpanel" role="dialog" aria-label="Filter claims">
+            <span class="label">Status</span><div class="fopts">${GROUPS.map(([k, n]) => `<button class="fopt ${st.group === k ? 'on' : ''}" data-g="${k}">${n}<span>${count(k)}</span></button>`).join('')}</div>
+            <span class="label">Form</span><div class="fopts">${FORMS.map(([k, n]) => `<button class="fopt ${st.form === k ? 'on' : ''}" data-fm="${k}">${n}</button>`).join('')}</div>
+            <span class="label">Sort</span><div class="fopts">${SORTS.map(([k, n]) => `<button class="fopt ${st.sort === k ? 'on' : ''}" data-so="${k}">${n}</button>`).join('')}</div>
+            <div class="between" style="margin-top:6px"><button class="btn ghost sm" id="freset">Reset</button><button class="btn primary sm" id="fdone">Done</button></div>
+          </div>` : ''}
+        </div>
+      </div>
+      <div class="cstatus">${GROUPS.map(([k, n]) => `<button class="cs ${st.group === k ? 'on' : ''} cs-${k}" data-g="${k}"><i></i>${n}<b>${count(k)}</b></button>`).join('')}</div>
+      <p class="small muted" id="ccount" style="margin:0"></p>
+      <div class="cgrid" id="cgrid"></div>`);
+    drawGrid();
+    const q = $('#q', app);
+    q.oninput = () => { st.q = q.value; drawGrid(); const x = $('#qx', app); if (!!st.q !== !!x) { const pos = q.selectionStart; draw(); const nq = $('#q', app); nq.focus(); nq.setSelectionRange(pos, pos); } };
+    const qx = $('#qx', app); if (qx) qx.onclick = () => { st.q = ''; draw(); $('#q', app).focus(); };
+    $('#fbtn', app).onclick = () => { st.open = !st.open; draw(); };
+    $$('[data-g]', app).forEach(b => b.onclick = () => { st.group = b.dataset.g; draw(); });
+    $$('[data-fm]', app).forEach(b => b.onclick = () => { st.form = b.dataset.fm; draw(); });
+    $$('[data-so]', app).forEach(b => b.onclick = () => { st.sort = b.dataset.so; draw(); });
+    const fr = $('#freset', app); if (fr) fr.onclick = () => { Object.assign(st, { group: 'all', form: 'all', sort: 'urgent' }); draw(); };
+    const fd = $('#fdone', app); if (fd) fd.onclick = () => { st.open = false; draw(); };
+  };
+  draw();
+}
+
 VS.route('/claim', async (app, params) => {
-  app.innerHTML = VS.familyShell('My claim', '<p class="muted">Loading…</p>');
+  app.innerHTML = VS.familyShell('My claims', '<p class="muted">Loading…</p>');
   const { claims } = await api('GET', '/api/my/claims');
   if (!claims.length) {
-    app.innerHTML = VS.familyShell('My claim', `${title('My <em>claim</em>')}<div class="card stack"><p class="serif" style="font-size:24px;margin:0">No claim on this number yet.</p><p class="muted" style="margin:0">Call ${VS.state.config.tollFree} and say "I want to claim my land". It takes about six minutes.</p><div><a class="btn accent" href="#/phone">Try the phone line</a></div></div>`);
+    app.innerHTML = VS.familyShell('My claims', `${title('My <em>claims</em>')}<div class="card stack"><p class="serif" style="font-size:24px;margin:0">No claim on this number yet.</p><p class="muted" style="margin:0">Call ${VS.state.config.tollFree} and say "I want to claim my land". It takes about six minutes.</p><div><a class="btn accent" href="#/phone">Try the phone line</a></div></div>`);
     return;
   }
-  const c = claims.find(x => x.id === params.id) || claims[claims.length - 1];
+  if (!params.id) return claimsList(app, claims, params);
+  const c = claims.find(x => x.id === params.id);
+  if (!c) { toast('Claim ' + params.id + ' was not found', true); return VS.go('#/claim'); }
   const stages = VS.state.config.stages;
   const firstAt = i => c.history.find(h => h.stage === i);
   const lastAt = i => [...c.history].reverse().find(h => h.stage === i);
@@ -176,15 +265,16 @@ VS.route('/claim', async (app, params) => {
     ? [['Claimant', f.name], ['Husband / wife', f.spouse], ['Family', f.familySize + ' people'], ['Village', f.village + ', ' + f.district], ['Years farmed', f.years + ' years'], ['Crops', (f.crops || []).join(', ')], ['Neighbours N · E · S · W', [nb.north, nb.east, nb.south, nb.west].join(' · ')]]
     : [['Applicant', f.name], ['Members covered', f.familySize + ' people'], ['Village', f.village + ', ' + f.district], ['Years used', f.years + ' years'], ['Uses', (f.crops || []).join(', ')], ['Boundaries N · E · S · W', [nb.north, nb.east, nb.south, nb.west].join(' · ')]];
   const formEntry = c.seal.entries.find(e => e.type === 'form');
-  app.innerHTML = VS.familyShell('My claim', `
+  const cs = claimStatus(c);
+  app.innerHTML = VS.familyShell('My claims', `
+    <a class="backlink" href="#/claim">${icon('back', '#1E3B2C', 16, 2)}All claims${claims.length > 1 ? ' · ' + claims.length : ''}</a>
     <div class="between" style="align-items:flex-end">
-      ${title(`My claim · <em>${esc(c.id)}</em>`, `${TYPE(c)[2]} claim (${TYPE(c)[3]}) under the Forest Rights Act · filed ${c.filedVia === 'phone' ? 'by phone' : 'with the FRC'} on ${fmt.date(c.createdAt)}`)}
+      ${title(`Claim <em>${esc(c.id)}</em> <span class="spill ${cs.tone} big"><i></i>${esc(cs.label)}</span>`, `${TYPE(c)[2]} claim (${TYPE(c)[3]}) under the Forest Rights Act · filed ${c.filedVia === 'phone' ? 'by phone' : 'with the FRC'} on ${fmt.date(c.createdAt)}`)}
       <span style="display:flex;gap:8px;flex-wrap:wrap">
         <button class="btn ghost sm" id="hear">${icon('speaker', '#1E3B2C', 15)}Hear status</button>
         <button class="btn primary sm" id="receipt">${icon('doc', '#FBF7EE', 15)}Receipt</button>
       </span>
     </div>
-    ${claims.length > 1 ? `<nav class="chips" aria-label="Your claims">${claims.slice().sort((a, b) => URGENCY(a) - URGENCY(b)).map(x => `<a class="chip ${x.id === c.id ? 'on' : ''}" href="#/claim?id=${x.id}" style="text-decoration:none">${x.id} · ${TYPE(x)[3]} · ${x.status === 'titled' ? 'Title' : x.status === 'rejected' ? 'Rejected' : esc(x.stageName)}</a>`).join('')}</nav>` : ''}
     ${c.status === 'rejected' ? `<section class="card" style="border-color:#F1C3BB;background:#FFF6F3">
       <div class="row" style="gap:20px">
         <div class="stack" style="flex:1 1 320px;gap:10px"><span class="label" style="color:var(--red)">Not accepted · ${fmt.date(c.decision.at)}</span>
@@ -240,35 +330,23 @@ VS.route('/calls', async (app, params) => {
   const draw = () => {
     const list = calls.filter(c => filter === 'all' || (filter === 'mine' && c.phone === me && c.direction === 'in') || (filter === 'witness' && c.kind === 'witness' && c.phone !== me) || (filter === 'callback' && c.direction === 'out') || (filter === 'emergency' && c.kind === 'emergency'));
     app.innerHTML = VS.familyShell('My calls', `
-      <div class="between" style="align-items:flex-end">${title('My <em>calls</em>', 'Everything done on the toll-free line is saved here. Tap a call to read it, or hear it.')}<span class="small" style="display:flex;gap:8px;align-items:center;color:var(--muted)">${icon('phone', '#1E3B2C', 17)}Toll-free <b style="color:var(--ink)">${VS.state.config.tollFree}</b></span></div>
+      <div class="between" style="align-items:flex-end">${title('My <em>calls</em>', 'Everything done on the toll-free line is saved and sealed here. Tap a call to see its report, listen to it, or download its record.')}<span class="small" style="display:flex;gap:8px;align-items:center;color:var(--muted)">${icon('phone', '#1E3B2C', 17)}Toll-free <b style="color:var(--ink)">${VS.state.config.tollFree}</b></span></div>
       <div class="chips">${filters.map(([k, n]) => `<button class="chip ${k === filter ? 'on' : ''}" data-f="${k}">${n}${k === 'all' ? ' · ' + calls.length : ''}</button>`).join('')}</div>
-      <section class="card" style="padding:4px 22px 8px">
-        ${list.length ? `<ul class="list">${list.map(c => {
+      <section class="call-wrap">
+        ${list.length ? `<div class="call-list">${list.map(c => {
           const k = KIND_STYLE[c.kind] || KIND_STYLE.unknown;
           const typeLabel = c.direction === 'out' ? 'Callback' : (c.kind === 'witness' && c.phone !== me) ? 'Witness' : k[2];
           const tone = c.direction === 'out' ? 'terracotta' : k[1];
-          return `<li style="flex-wrap:wrap;padding:16px 0">
+          return `<a class="call-tile" href="#/call?id=${encodeURIComponent(c.id)}">
             ${ico(c.direction === 'out' ? 'out' : k[0], tone, 20)}
-            <span style="flex:1 1 300px;min-width:0"><span style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b style="font-size:15px">${esc(callTitle(c))}</b>${pill(typeLabel, tone === 'terracotta' ? 'terra' : tone === 'forest' ? 'forest' : tone === 'neutral' ? 'neutral' : tone)}</span>
-              <span class="small muted" style="display:block;margin-top:3px">${c.claimId ? esc(c.claimId) + ' · ' : ''}${c.direction === 'out' ? 'Vana Saakshi called ' + fmt.phone(c.phone) : 'From ' + fmt.phone(c.phone)}${c.language && c.language !== 'en' ? ' · Spoke in ' + langName(c.language) : ''}</span></span>
-            <span class="small" style="flex:0 0 150px;color:var(--muted)">${fmt.rel(c.at)}</span>
-            <button class="btn ghost sm" data-play="${c.id}">${icon('play', '#1E3B2C', 12, 2, '#1E3B2C')}${fmt.dur(c.durationSec)}</button>
-            <button class="btn ghost sm" data-open="${c.id}">Read</button>
-          </li>`;
-        }).join('')}</ul>` : '<p class="muted" style="padding:16px 0">No calls here yet.</p>'}
+            <span class="ct-main"><span class="ct-top"><b>${esc(callTitle(c))}</b>${pill(typeLabel, tone === 'terracotta' ? 'terra' : tone === 'forest' ? 'forest' : tone === 'neutral' ? 'neutral' : tone)}</span>
+              <span class="ct-sub">${c.claimId ? esc(c.claimId) + ' · ' : ''}${c.direction === 'out' ? 'Vana Saakshi called ' + fmt.phone(c.phone) : 'From ' + fmt.phone(c.phone)}${c.language && c.language !== 'en' ? ' · Spoke in ' + langName(c.language) : ''}</span></span>
+            <span class="ct-right"><span class="ct-when">${fmt.rel(c.at)}</span><span class="ct-meta">${icon('clock', '#8A7F68', 13, 2)}${fmt.dur(c.durationSec)}${c.sealed ? `<span class="ct-seal">${icon('lock', '#1E7A46', 13, 2)}Sealed</span>` : ''}</span></span>
+            <span class="ct-go">${icon('arrow', '#1E3B2C', 18, 2)}</span>
+          </a>`;
+        }).join('')}</div>` : '<p class="muted" style="padding:16px 0">No calls here yet.</p>'}
       </section>`);
     $$('[data-f]', app).forEach(b => b.onclick = () => { filter = b.dataset.f; draw(); });
-    $$('[data-play]', app).forEach(b => b.onclick = () => {
-      const c = calls.find(x => x.id === b.dataset.play);
-      const text = (c.transcript || []).filter(t => t.who === 'ai' || t.who === 'caller').map(t => t.text).join(' ... ') || c.summary;
-      VS.voice.speak(text);
-    });
-    $$('[data-open]', app).forEach(b => b.onclick = () => {
-      const c = calls.find(x => x.id === b.dataset.open);
-      modal(`<div class="between"><h2 class="h">${esc(callTitle(c))}</h2><button class="btn ghost sm" data-close>Close</button></div>
-        <p class="small muted" style="margin:0">${fmt.dt(c.at)} · ${fmt.dur(c.durationSec)}${c.language && c.language !== 'en' ? ' · ' + langName(c.language) : ''} ${c.claimId ? '· ' + esc(c.claimId) : ''}</p>
-        <div class="msgs" style="max-height:60vh">${(c.transcript || []).length ? c.transcript.map(t => t.who === 'ai' ? `<div class="msg-ai"><span class="b">AI</span><span class="x">${esc(t.text)}</span></div>` : t.who === 'caller' ? `<div class="msg-me">${esc(t.text)}</div>` : `<div class="ev ${t.type || ''}">${esc(t.text)}</div>`).join('') : `<p class="muted">${esc(c.summary)}</p>`}</div>`);
-    });
   };
   draw();
 }, { roles: ['user'] });

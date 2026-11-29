@@ -42,6 +42,7 @@ const wf = require('./workflow');
 const groq = require('./groq');
 const nlp = require('./nlp');
 const { areaAcres } = require('./geo');
+const report = require('./report');
 
 let env = { demo: true, groq: true, live: false, randomInt: (a, b) => a + Math.floor(Math.random() * (b - a)), randomHex: n => Math.random().toString(16).slice(2).repeat(4).slice(0, n * 2), saveUpload: (name) => name };
 const otps = new Map();
@@ -92,7 +93,7 @@ function claimDetail(c) {
   return Object.assign({}, c, { stageName: store.STAGES[c.stage], days: wf.daysSince(c.stageSince), seal: v, chain, stages: store.STAGES, calls: db.calls.filter(x => x.claimId === c.id).map(stripCall) });
 }
 
-function stripCall(c) { return { id: c.id, phone: c.phone, direction: c.direction, kind: c.kind, claimId: c.claimId, summary: c.summary, durationSec: c.durationSec, at: c.at, witnessName: c.witnessName, language: c.language, transcript: c.transcript }; }
+function stripCall(c) { return { sealed: !!store.db.ledger.find(e => e.type === 'call' && e.ref === c.id), id: c.id, phone: c.phone, direction: c.direction, kind: c.kind, claimId: c.claimId, summary: c.summary, durationSec: c.durationSec, at: c.at, witnessName: c.witnessName, language: c.language, transcript: c.transcript }; }
 
 function publicUser(u) { return { id: u.id, name: u.name, phone: u.phone, role: u.role, area: u.area, status: u.status, officerId: u.officerId }; }
 
@@ -164,6 +165,30 @@ route('GET', '/api/my/calls', async (req) => {
   const ids = new Set(myClaims(u).map(c => c.id));
   const calls = store.db.calls.filter(c => c.phone === u.phone || (c.claimId && ids.has(c.claimId) && c.kind === 'witness'));
   return { calls: calls.map(stripCall).sort((a, b) => b.at.localeCompare(a.at)) };
+});
+// One call with its report and the seal of its official record
+route('GET', '/api/my/calls/:id', async (req, url, p) => {
+  const u = auth(req, ['user']);
+  const ids = new Set(myClaims(u).map(c => c.id));
+  const call = store.db.calls.find(c => c.id === p.id && (c.phone === u.phone || (c.claimId && ids.has(c.claimId) && c.kind === 'witness')));
+  if (!call) fail(404, 'Call not found');
+  const claim = call.claimId ? store.findClaim(call.claimId) : null;
+  const caller = store.userByPhone(call.phone);
+  return {
+    call: stripCall(call),
+    report: report.build(call, { claim, callerName: caller && caller.role === 'user' ? caller.name : null }),
+    record: ledger.callSeal(store.db, call),
+    record_content: ledger.callContent(call),
+    claim: claim ? { id: claim.id, name: claim.form.name, village: claim.form.village, district: claim.form.district, type: claim.type || 'individual' } : null,
+    holder: { name: u.name, phone: u.phone }
+  };
+});
+
+// Anyone can check a call record: no sign-in needed
+route('POST', '/api/check', async (req) => {
+  const b = req.body || {};
+  if (!b.record && !b.docNo) fail(400, 'Upload a record file, or enter a record number and code');
+  return ledger.checkCall(store.db, { record: b.record, docNo: b.docNo, code: b.code });
 });
 
 route('GET', '/api/my/alerts', async (req) => {
@@ -534,6 +559,10 @@ function seal(db, claim, type, ref) {
 function diff(a, b, path = '') {
   const out = [];
   if (canonical(a) === canonical(b)) return out;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    for (let i = 0; i < Math.max(a.length, b.length); i++) out.push(...diff(a[i], b[i], path + '.' + i));
+    return out;
+  }
   if (a && b && typeof a === 'object' && typeof b === 'object' && !Array.isArray(a)) {
     for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) out.push(...diff(a[k], b[k], path ? path + '.' + k : k));
     return out;
@@ -567,6 +596,68 @@ function verifyChain(db) {
   return { ok: brokenAt.length === 0, brokenAt, length: db.ledger.length };
 }
 
+// ---------- Calls: every call is sealed when it ends, so its record can be proven later
+// The facts of a call that go into its fingerprint.
+function callContent(call) {
+  return {
+    id: call.id, phone: call.phone, direction: call.direction, kind: call.kind, claimId: call.claimId || null,
+    summary: call.summary, durationSec: call.durationSec, at: call.at, language: call.language || 'en',
+    witnessName: call.witnessName || null,
+    transcript: (call.transcript || []).map(t => ({ who: t.who, text: t.text, type: t.type || null, at: t.at || null }))
+  };
+}
+const docNo = index => 'VS-CR-' + String(index).padStart(6, '0');
+const shortCode = hash => hash.slice(0, 12).toUpperCase().replace(/(.{4})(?=.)/g, '$1-');
+
+function sealCall(db, call) {
+  const content = callContent(call);
+  const prev = db.ledger[db.ledger.length - 1];
+  const e = {
+    index: db.ledger.length, claimId: null, type: 'call', ref: call.id,
+    contentHash: sha256(canonical(content)), prevHash: prev ? prev.hash : GENESIS,
+    at: new Date().toISOString(), snapshot: JSON.parse(JSON.stringify(content))
+  };
+  e.hash = entryHash(e);
+  db.ledger.push(e);
+  return e;
+}
+
+// The seal details printed on a call record.
+function callSeal(db, call) {
+  const e = db.ledger.find(x => x.type === 'call' && x.ref === call.id);
+  if (!e) return null;
+  const chain = verifyChain(db);
+  const found = sha256(canonical(callContent(call)));
+  return {
+    docNo: docNo(e.index), code: shortCode(e.contentHash), fingerprint: e.contentHash, block: e.index,
+    blockHash: e.hash, prevHash: e.prevHash, sealedAt: e.at,
+    ok: found === e.contentHash && chain.brokenAt.indexOf(e.index) === -1, chainOk: chain.ok
+  };
+}
+
+// Checks a call record someone shows us against the ledger.
+// Either the full record (from a downloaded file) or a record number + code (from paper).
+function checkCall(db, { record, docNo: no, code }) {
+  const chain = verifyChain(db);
+  let e = null;
+  if (record && record.id) e = db.ledger.find(x => x.type === 'call' && x.ref === record.id);
+  else if (no) {
+    const m = String(no).toUpperCase().replace(/\s/g, '').match(/^VS-?CR-?(\d{1,6})$/);
+    e = m ? db.ledger.find(x => x.type === 'call' && x.index === Number(m[1])) : null;
+  }
+  if (!e) return { result: 'unknown', reason: 'There is no sealed call with this record number in the Vana Saakshi ledger.' };
+  const info = { docNo: docNo(e.index), block: e.index, sealedAt: e.at, fingerprint: e.contentHash, blockHash: e.hash, chainOk: chain.ok && chain.brokenAt.indexOf(e.index) === -1,
+    call: { at: e.snapshot.at, kind: e.snapshot.kind, claimId: e.snapshot.claimId, durationSec: e.snapshot.durationSec, phone: '•••••' + String(e.snapshot.phone).slice(-5) } };
+  if (record) {
+    const found = sha256(canonical(callContent(record)));
+    if (found === e.contentHash && info.chainOk) return Object.assign({ result: 'original', found }, info);
+    return Object.assign({ result: 'altered', found, changes: diff(e.snapshot, callContent(record)).slice(0, 12) }, info);
+  }
+  const want = String(code || '').toUpperCase().replace(/[^0-9A-F]/g, '');
+  if (want.length >= 8 && e.contentHash.toUpperCase().startsWith(want) && info.chainOk) return Object.assign({ result: 'original' }, info);
+  return Object.assign({ result: 'altered', reason: 'The code does not match the sealed fingerprint for this record number.' }, info);
+}
+
 // Puts the sealed version of a record back (used after tampering is detected).
 function restore(db, claim) {
   const forms = db.ledger.filter(e => e.claimId === claim.id && e.type === 'form');
@@ -575,7 +666,7 @@ function restore(db, claim) {
   return Boolean(last);
 }
 
-module.exports = { seal, verifyClaim, verifyChain, restore, sha256, canonical };
+module.exports = { seal, verifyClaim, verifyChain, restore, sha256, canonical, callContent, sealCall, callSeal, checkCall, docNo, shortCode };
 
 },
 "./engine": function (module, exports, require) {
@@ -585,6 +676,7 @@ const store = require('./store');
 const nlp = require('./nlp');
 const groq = require('./groq');
 const wf = require('./workflow');
+const ledger = require('./ledger');
 
 const sessions = new Map();
 
@@ -725,6 +817,7 @@ function hangup(callId) {
   };
   if (s.witness && s.kind === 'witness') call.witnessName = s.witness.name;
   db.calls.push(call);
+  ledger.sealCall(db, call); // the call record is sealed the moment the call ends
   store.save();
   sessions.delete(callId);
   return call;
@@ -1380,7 +1473,7 @@ module.exports = { areaAcres, samplePlot };
 // build(): the clean system plus the story so far, which tools/story.js creates by
 // running real calls through the voice engine (see lib/story-data.js).
 // Run `npm run reset` to start again from the story.
-const SEED_VERSION = 3;
+const SEED_VERSION = 4;
 
 function build() {
   let story = null;
@@ -1422,6 +1515,112 @@ function buildClean() {
 module.exports = { build, buildClean, SEED_VERSION };
 
 },
+"./report": function (module, exports, require) {
+// Builds the plain-language report of a call from its transcript:
+// what the caller wanted, what was recorded, what was corrected, the outcome and what happens next.
+// Works without any AI key, so every call always has a report.
+
+const LANGS = { en: 'English', ta: 'Tamil', hi: 'Hindi', te: 'Telugu', kn: 'Kannada', ml: 'Malayalam', mr: 'Marathi', bn: 'Bengali', gu: 'Gujarati', or: 'Odia' };
+const TOLL_FREE = '1800 425 0101';
+
+const FIELD_OF = [
+  [/full name/i, 'Name'], [/husband's or wife's/i, 'Husband / wife'], [/how many people/i, 'Family size'],
+  [/which village/i, 'Village'], [/how many years/i, 'Years farmed'], [/what crops/i, 'Crops'],
+  [/north side/i, 'North boundary'], [/east side/i, 'East boundary'], [/south side/i, 'South boundary'], [/west side/i, 'West boundary'],
+  [/claim number/i, 'Claim number'], [/your name/i, 'Name'], [/how old/i, 'Age']
+];
+const fieldOf = q => { for (const [re, label] of FIELD_OF) if (re.test(q)) return label; return null; };
+const isYes = t => /^\s*(yes|yeah|yep|ok|okay|correct|right|aam|ama|haan|ha)\b/i.test(t || '');
+const isNo = t => /^\s*(no|nope|wrong|illai|nahi)\b/i.test(t || '');
+
+const fmtPhone = p => { const d = String(p || '').replace(/\D/g, '').slice(-10); return d.length === 10 ? `+91 ${d.slice(0, 5)} ${d.slice(5)}` : p; };
+const fmtDur = s => `${Math.floor(s / 60)} min ${s % 60} sec`;
+const fmtWhen = iso => new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' });
+
+// Walks the transcript: which questions were read back, confirmed or corrected.
+function readBacks(transcript) {
+  const out = [];
+  let question = null, heard = null;
+  for (const t of transcript || []) {
+    if (t.who === 'ai') {
+      const m = t.text.match(/(?:You said|I heard:?) (.+?)\. Is that right\?/i);
+      if (m) { heard = { field: fieldOf(question || '') || 'Answer', value: m[1] }; continue; }
+      const qs = t.text.split(/(?<=[.!?])\s+/).filter(s => /\?$/.test(s));
+      if (qs.length) question = qs[qs.length - 1];
+    } else if (t.who === 'caller' && heard) {
+      out.push(Object.assign({}, heard, { confirmed: isYes(t.text), rejected: isNo(t.text) }));
+      heard = null;
+    }
+  }
+  const corrections = [];
+  out.forEach((r, i) => {
+    if (!r.rejected) return;
+    const next = out.slice(i + 1).find(x => x.field === r.field && x.confirmed);
+    if (next) corrections.push({ field: r.field, from: r.value, to: next.value });
+  });
+  return { items: out, confirmed: out.filter(r => r.confirmed), corrections };
+}
+
+function build(call, ctx = {}) {
+  const { claim, callerName } = ctx;
+  const lang = LANGS[call.language] || 'English';
+  const tr = call.transcript || [];
+  const rb = readBacks(tr);
+  const events = tr.filter(t => t.who === 'event');
+  const name = callerName || (claim && claim.claimantPhone === call.phone ? claim.form.name : null) || call.witnessName || 'The caller';
+  const when = fmtWhen(call.at);
+  const keypad = events.some(e => /keypad/i.test(e.text));
+  const r = {
+    headline: call.summary || 'Call', caller: name, language: lang,
+    facts: [], corrections: rb.corrections, moments: [], outcome: '', next: [],
+    stats: { questions: rb.items.length, confirmed: rb.confirmed.length, corrections: rb.corrections.length, aiTurns: tr.filter(t => t.who === 'ai').length, callerTurns: tr.filter(t => t.who === 'caller').length }
+  };
+  const filedHere = claim && /^Filed /.test(call.summary || '');
+
+  if (call.kind === 'claim' && filedHere) {
+    const f = claim.form, n = f.neighbours || {};
+    const typeName = claim.type === 'community' ? 'community forest rights claim (Form B)' : claim.type === 'cfr' ? 'community forest resource claim (Form C)' : 'individual land claim (Form A)';
+    r.summary = `${name} called the Vana Saakshi toll-free line from ${fmtPhone(call.phone)} on ${when} and spoke in ${lang}. ` +
+      `${name} asked to file a land claim under the Forest Rights Act. Saathi, the voice assistant, asked ${new Set(rb.items.map(x => x.field)).size} questions and read every answer back before saving it. ` +
+      (rb.corrections.length ? `${rb.corrections.length === 1 ? 'One answer was' : rb.corrections.length + ' answers were'} corrected by ${name} during the call. ` : '') +
+      (keypad ? 'One answer was given on the phone keypad because it was not heard clearly. ' : '') +
+      `${name} confirmed the full claim, and it was filed as ${claim.id}, sealed, and sent to the ${f.village} Forest Rights Committee. The call lasted ${fmtDur(call.durationSec)}.`;
+    r.facts = [['Claim number', claim.id], ['Claim type', typeName.charAt(0).toUpperCase() + typeName.slice(1)], ['Name', f.name], ['Husband / wife', f.spouse || 'None'],
+      ['Family', `${f.familySize} people`], ['Village', `${f.village}, ${f.district || ''}`.replace(/, $/, '')], ['Years farmed', `${f.years} years`],
+      ['Crops', (f.crops || []).join(', ')], ['Boundaries', `North: ${n.north} · East: ${n.east} · South: ${n.south} · West: ${n.west}`]];
+    r.outcome = `Claim ${claim.id} was filed and sealed. A copy of the claim number was sent by SMS.`;
+  } else if (call.kind === 'witness') {
+    r.summary = `${call.witnessName || name} called from ${fmtPhone(call.phone)} on ${when} to give witness for claim ${call.claimId}. Saathi told the witness only whose claim it was and where, never the answers, and recorded what they said. The statement was compared with the claim and sealed.`;
+    r.outcome = call.summary || '';
+  } else if (call.direction === 'out') {
+    const said = (tr.find(t => t.who === 'ai') || {}).text || '';
+    r.summary = `Vana Saakshi called ${name} at ${fmtPhone(call.phone)} on ${when} with an update${call.claimId ? ' on claim ' + call.claimId : ''}. The message was read out in ${lang}${/confirmed/i.test(call.summary || '') ? ' and the caller confirmed they heard it' : ''}.`;
+    if (said) r.facts = [['Message', said]];
+    r.outcome = (call.summary || '').replace(/^Callback: /, '');
+  } else {
+    const purpose = { status: 'to hear the status of a claim', scheme: 'to ask about government schemes', price: 'to hear forest produce prices', health: 'for health help', complaint: 'to make a complaint', emergency: 'for emergency help' }[call.kind] || 'for help';
+    r.summary = `${name} called the Vana Saakshi line from ${fmtPhone(call.phone)} on ${when} ${purpose}, and spoke in ${lang}. ${call.summary ? call.summary + '.' : ''} The call lasted ${fmtDur(call.durationSec)}.`;
+    r.outcome = call.summary || '';
+  }
+
+  r.moments = events.filter(e => !/^Incoming call/.test(e.text)).map(e => ({ text: e.text, tone: e.type || 'info' }));
+  if (rb.confirmed.length) r.moments.unshift({ text: `${rb.confirmed.length} answers read back and confirmed by the caller`, tone: 'ok' });
+
+  if (claim && claim.status === 'active') {
+    if (claim.stage === 2) {
+      const need = Math.max(0, 2 - (claim.witnesses || []).length);
+      r.next = [`${need} village elder${need === 1 ? '' : 's'} should call ${TOLL_FREE} and give witness for ${claim.id}.`,
+        `The ${claim.form.village} Forest Rights Committee will see each witness statement as it comes in.`,
+        `Vana Saakshi will call ${fmtPhone(claim.claimantPhone)} as soon as there is news.`];
+    } else if (claim.stage === 3) r.next = ['Officers will fix a date to visit the land.', `Vana Saakshi will call ${fmtPhone(claim.claimantPhone)} with the date.`];
+    else r.next = [`The claim is with the ${['', '', '', '', 'Gram Sabha', 'sub-divisional committee', 'district committee', ''][claim.stage] || 'officers'}.`, `Vana Saakshi will call ${fmtPhone(claim.claimantPhone)} when they decide.`];
+  }
+  return r;
+}
+
+module.exports = { build, readBacks, LANGS };
+
+},
 "./story-data": function (module, exports, require) {
 // Generated by tools/story.js. Do not edit by hand: run `node tools/story.js` again.
 module.exports = {
@@ -1429,7 +1628,7 @@ module.exports = {
   "nextClaim": 1002,
   "createdAt": "2026-11-29T13:00:00.000Z",
   "district": "Nilgiris",
-  "seed": 3
+  "seed": 4
  },
  "users": [
   {
@@ -1569,7 +1768,7 @@ module.exports = {
  ],
  "calls": [
   {
-   "id": "C-mx1ujog05ruq",
+   "id": "C-mx1ujog0lfmn",
    "phone": "9843012345",
    "direction": "in",
    "kind": "claim",
@@ -1877,6 +2076,342 @@ module.exports = {
     "filedAt": "2026-11-29T13:07:07.142Z"
    },
    "hash": "bd6a66d09bf52118f4f49fb093a038bc398ba8329db790c6fc1b12a50b462738"
+  },
+  {
+   "index": 1,
+   "claimId": null,
+   "type": "call",
+   "ref": "C-mx1ujog0lfmn",
+   "contentHash": "012ecdb6a06d95e663d48c1f8f005ef3b25a828d1c00468131f3ec34120b09a0",
+   "prevHash": "bd6a66d09bf52118f4f49fb093a038bc398ba8329db790c6fc1b12a50b462738",
+   "at": "2026-11-29T13:07:28.357Z",
+   "snapshot": {
+    "id": "C-mx1ujog0lfmn",
+    "phone": "9843012345",
+    "direction": "in",
+    "kind": "claim",
+    "claimId": "VS-1001",
+    "summary": "Filed land claim VS-1001",
+    "durationSec": 448,
+    "at": "2026-11-29T13:00:00.000Z",
+    "language": "ta",
+    "witnessName": null,
+    "transcript": [
+     {
+      "who": "event",
+      "text": "Incoming call · +91 9843012345 · new caller",
+      "type": "info",
+      "at": null
+     },
+     {
+      "who": "ai",
+      "text": "Vanakkam! This is Vana Saakshi. You can speak in your own language. How can I help you today?",
+      "type": null,
+      "at": "2026-11-29T13:00:00.000Z"
+     },
+     {
+      "who": "caller",
+      "text": "Vanakkam. I want to claim my land. We have been farming in the forest for many years but we have no patta.",
+      "type": null,
+      "at": "2026-11-29T13:00:13.000Z"
+     },
+     {
+      "who": "event",
+      "text": "Understood: land claim (FRA Form A)",
+      "type": "ok",
+      "at": null
+     },
+     {
+      "who": "ai",
+      "text": "I will help you file a land claim under the Forest Rights Act. I will ask ten short questions, and read each answer back to you. First, what is your full name?",
+      "type": null,
+      "at": "2026-11-29T13:00:13.000Z"
+     },
+     {
+      "who": "caller",
+      "text": "My name is Sanchay",
+      "type": null,
+      "at": "2026-11-29T13:00:35.357Z"
+     },
+     {
+      "who": "ai",
+      "text": "You said Sanchay. Is that right?",
+      "type": null,
+      "at": "2026-11-29T13:00:35.357Z"
+     },
+     {
+      "who": "caller",
+      "text": "Yes",
+      "type": null,
+      "at": "2026-11-29T13:00:51.642Z"
+     },
+     {
+      "who": "ai",
+      "text": "What is your husband's or wife's name? Say none if you are not married.",
+      "type": null,
+      "at": "2026-11-29T13:00:51.642Z"
+     },
+     {
+      "who": "caller",
+      "text": "My wife's name is Meena",
+      "type": null,
+      "at": "2026-11-29T13:01:12.714Z"
+     },
+     {
+      "who": "ai",
+      "text": "You said Meena. Is that right?",
+      "type": null,
+      "at": "2026-11-29T13:01:12.714Z"
+     },
+     {
+      "who": "caller",
+      "text": "Yes",
+      "type": null,
+      "at": "2026-11-29T13:01:28.857Z"
+     },
+     {
+      "who": "ai",
+      "text": "How many people are in your family?",
+      "type": null,
+      "at": "2026-11-29T13:01:28.857Z"
+     },
+     {
+      "who": "caller",
+      "text": "Four people. Me, my wife, my mother and my son.",
+      "type": null,
+      "at": "2026-11-29T13:01:44.357Z"
+     },
+     {
+      "who": "ai",
+      "text": "You said 4 people. Is that right?",
+      "type": null,
+      "at": "2026-11-29T13:01:44.357Z"
+     },
+     {
+      "who": "caller",
+      "text": "Yes",
+      "type": null,
+      "at": "2026-11-29T13:02:00.714Z"
+     },
+     {
+      "who": "ai",
+      "text": "Which village do you live in?",
+      "type": null,
+      "at": "2026-11-29T13:02:00.714Z"
+     },
+     {
+      "who": "caller",
+      "text": "Sholur",
+      "type": null,
+      "at": "2026-11-29T13:02:19.785Z"
+     },
+     {
+      "who": "ai",
+      "text": "You said Sholur. Is that right?",
+      "type": null,
+      "at": "2026-11-29T13:02:19.785Z"
+     },
+     {
+      "who": "caller",
+      "text": "Yes",
+      "type": null,
+      "at": "2026-11-29T13:02:35.999Z"
+     },
+     {
+      "who": "ai",
+      "text": "How many years has your family farmed this land?",
+      "type": null,
+      "at": "2026-11-29T13:02:35.999Z"
+     },
+     {
+      "who": "caller",
+      "text": "Twenty years",
+      "type": null,
+      "at": "2026-11-29T13:02:53.428Z"
+     },
+     {
+      "who": "ai",
+      "text": "You said 20 years. Is that right?",
+      "type": null,
+      "at": "2026-11-29T13:02:53.428Z"
+     },
+     {
+      "who": "caller",
+      "text": "No",
+      "type": null,
+      "at": "2026-11-29T13:03:08.785Z"
+     },
+     {
+      "who": "ai",
+      "text": "Okay, let us try again. How many years has your family farmed this land?",
+      "type": null,
+      "at": "2026-11-29T13:03:08.785Z"
+     },
+     {
+      "who": "caller",
+      "text": "Thirty years, from my grandfather's time",
+      "type": null,
+      "at": "2026-11-29T13:03:28.928Z"
+     },
+     {
+      "who": "ai",
+      "text": "You said 30 years. Is that right?",
+      "type": null,
+      "at": "2026-11-29T13:03:28.928Z"
+     },
+     {
+      "who": "caller",
+      "text": "Yes",
+      "type": null,
+      "at": "2026-11-29T13:03:45.285Z"
+     },
+     {
+      "who": "ai",
+      "text": "What crops do you grow on this land?",
+      "type": null,
+      "at": "2026-11-29T13:03:45.285Z"
+     },
+     {
+      "who": "caller",
+      "text": "Ragi, beans and some pepper",
+      "type": null,
+      "at": "2026-11-29T13:03:58.857Z"
+     },
+     {
+      "who": "ai",
+      "text": "You said ragi, beans and pepper. Is that right?",
+      "type": null,
+      "at": "2026-11-29T13:03:58.857Z"
+     },
+     {
+      "who": "caller",
+      "text": "Yes",
+      "type": null,
+      "at": "2026-11-29T13:04:16.214Z"
+     },
+     {
+      "who": "ai",
+      "text": "Who or what is next to your land on the north side? For example a neighbour, the forest, a road or a stream.",
+      "type": null,
+      "at": "2026-11-29T13:04:16.214Z"
+     },
+     {
+      "who": "caller",
+      "text": "Maran's field",
+      "type": null,
+      "at": "2026-11-29T13:04:38.928Z"
+     },
+     {
+      "who": "ai",
+      "text": "You said Maran's field. Is that right?",
+      "type": null,
+      "at": "2026-11-29T13:04:38.928Z"
+     },
+     {
+      "who": "caller",
+      "text": "Yes",
+      "type": null,
+      "at": "2026-11-29T13:04:55.642Z"
+     },
+     {
+      "who": "ai",
+      "text": "And on the east side?",
+      "type": null,
+      "at": "2026-11-29T13:04:55.642Z"
+     },
+     {
+      "who": "caller",
+      "text": "The forest",
+      "type": null,
+      "at": "2026-11-29T13:05:09.142Z"
+     },
+     {
+      "who": "ai",
+      "text": "You said the forest. Is that right?",
+      "type": null,
+      "at": "2026-11-29T13:05:09.142Z"
+     },
+     {
+      "who": "caller",
+      "text": "Yes",
+      "type": null,
+      "at": "2026-11-29T13:05:25.642Z"
+     },
+     {
+      "who": "ai",
+      "text": "And on the south side?",
+      "type": null,
+      "at": "2026-11-29T13:05:25.642Z"
+     },
+     {
+      "who": "caller",
+      "text": "A small stream",
+      "type": null,
+      "at": "2026-11-29T13:05:43.214Z"
+     },
+     {
+      "who": "ai",
+      "text": "You said a small stream. Is that right?",
+      "type": null,
+      "at": "2026-11-29T13:05:43.214Z"
+     },
+     {
+      "who": "caller",
+      "text": "Yes",
+      "type": null,
+      "at": "2026-11-29T13:05:59.999Z"
+     },
+     {
+      "who": "ai",
+      "text": "And on the west side?",
+      "type": null,
+      "at": "2026-11-29T13:05:59.999Z"
+     },
+     {
+      "who": "caller",
+      "text": "Rangan's coffee estate",
+      "type": null,
+      "at": "2026-11-29T13:06:16.499Z"
+     },
+     {
+      "who": "ai",
+      "text": "You said Rangan's coffee estate. Is that right?",
+      "type": null,
+      "at": "2026-11-29T13:06:16.499Z"
+     },
+     {
+      "who": "caller",
+      "text": "Yes",
+      "type": null,
+      "at": "2026-11-29T13:06:33.857Z"
+     },
+     {
+      "who": "ai",
+      "text": "Here is your claim. Sanchay, with Meena, family of 4, from Sholur. Farming this land for 30 years, growing ragi, beans and pepper. North: Maran's field. East: the forest. South: a small stream. West: Rangan's coffee estate. Shall I submit it?",
+      "type": null,
+      "at": "2026-11-29T13:06:33.857Z"
+     },
+     {
+      "who": "caller",
+      "text": "Yes, submit it",
+      "type": null,
+      "at": "2026-11-29T13:07:07.142Z"
+     },
+     {
+      "who": "event",
+      "text": "Claim VS-1001 sealed · filed to Sholur FRC · SMS sent",
+      "type": "big",
+      "at": null
+     },
+     {
+      "who": "ai",
+      "text": "Your claim is filed. Your claim number is V S 1 0 0 1. I have sent it to you by SMS. Next, please ask two village elders to call this same number and give witness for your claim. I will call you whenever there is news. Goodbye.",
+      "type": null,
+      "at": "2026-11-29T13:07:07.142Z"
+     }
+    ]
+   },
+   "hash": "1b95286baef4f85990c3c86f73a6dabfccdfb6892afc3c2bbd2f7c910ace4973"
   }
  ],
  "sessions": {},

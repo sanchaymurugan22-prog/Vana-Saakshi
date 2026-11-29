@@ -55,6 +55,15 @@ const ICONS = {
   list: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',
   vote: '<path d="M4 20h16M6 20V10h12v10M9 10V6h6v4"/><path d="M10 14l2 2 3-3"/>',
   bars: '<path d="M5 20V10M10 20V4M15 20v-7M20 20v-4"/>',
+  back: '<path d="M19 12H5M11 18l-6-6 6-6"/>',
+  download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
+  upload: '<path d="M12 16V5M7 10l5-5 5 5M5 20h14"/>',
+  eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/>',
+  pause: '<rect x="6.5" y="5" width="3.5" height="14" rx="1"/><rect x="14" y="5" width="3.5" height="14" rx="1"/>',
+  filter: '<path d="M4 6h16M7 12h10M10 18h4"/>',
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
+  arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
   chevron: '<path d="M6 9l6 6 6-6"/>',
   key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/>',
   speaker: '<path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/>',
@@ -156,7 +165,7 @@ VS.toast = toast; VS.modal = modal;
 // ---------- shells
 VS.familyShell = (active, content, cls = '') => {
   const u = VS.state.user || {};
-  const items = [['home', 'Home', '#/home'], ['land', 'My claim', '#/claim'], ['in', 'My calls', '#/calls'], ['bot', 'Saathi AI', '#/assistant'], ['phone', 'Phone line', '#/phone']];
+  const items = [['home', 'Home', '#/home'], ['land', 'My claims', '#/claim'], ['in', 'My calls', '#/calls'], ['bot', 'Saathi AI', '#/assistant'], ['phone', 'Phone line', '#/phone']];
   return `<div class="screen bg-light">
   <header class="topbar hdr3"><div class="in">
     <button class="menu-btn" data-menu aria-label="Open menu">${icon('menu', '#1E3B2C', 22, 2)}<span class="mlbl">Menu</span></button>
