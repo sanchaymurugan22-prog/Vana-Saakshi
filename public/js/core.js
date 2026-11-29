@@ -155,13 +155,11 @@ VS.familyShell = (active, content, cls = '') => {
   const u = VS.state.user || {};
   const items = [['home', 'Home', '#/home'], ['land', 'My claim', '#/claim'], ['in', 'My calls', '#/calls'], ['mic', 'Ask by voice', '#/assistant'], ['phone', 'Phone line', '#/phone']];
   return `<div class="screen bg-light">
-  <header class="topbar"><div class="in">
-    <button class="menu-btn" data-menu aria-label="Open menu">${icon('menu', '#1E3B2C', 22, 2)}</button>
+  <header class="topbar hdr3"><div class="in">
+    <button class="menu-btn" data-menu aria-label="Open menu">${icon('menu', '#1E3B2C', 22, 2)}<span class="mlbl">Menu</span></button>
     ${brand('#/home')}
-    <nav class="nav" aria-label="Main">${items.map(([, n, h]) => `<a href="${h}" class="${n === active ? 'on' : ''}">${n}</a>`).join('')}</nav>
     <span class="hdr-right">
-      <a href="tel:108" class="btn danger sm emg" title="Emergency: call 108 ambulance" aria-label="Emergency: call 108">${icon('phone', '#fff', 17, 2.2)}<span class="lbl">Emergency 108</span></a>
-      <button class="avatar hdr" title="Sign out" aria-label="Sign out ${esc(u.name)}" data-signout>${esc((u.name || '?')[0])}</button>
+      <a href="tel:108" class="emg" title="Emergency: call 108 ambulance" aria-label="Emergency: call 108">${icon('phone', '#fff', 19, 2.2)}</a>
     </span>
   </div></header>
   <div class="drawer-bg" data-close-menu></div>

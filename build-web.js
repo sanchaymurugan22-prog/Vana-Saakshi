@@ -84,3 +84,13 @@ window.VSLocal = {
 `;
 fs.writeFileSync(path.join(__dirname, 'public', 'js', 'offline.js'), out);
 console.log('Built public/js/offline.js (' + Math.round(out.length / 1024) + ' KB)');
+
+// New build id: every file gets ?v=<build> so browsers never show an old copy,
+// and open pages see version.json change and offer "Update now".
+const build = Date.now().toString(36);
+const indexFile = path.join(__dirname, 'public', 'index.html');
+let html = fs.readFileSync(indexFile, 'utf8');
+html = html.replace(/(<meta name="vs-build" content=")[^"]*(")/, `$1${build}$2`).replace(/\?v=[\w-]+/g, '?v=' + build);
+fs.writeFileSync(indexFile, html);
+fs.writeFileSync(path.join(__dirname, 'public', 'version.json'), JSON.stringify({ build, at: new Date().toISOString() }) + '\n');
+console.log('Build ' + build + ' stamped into index.html and version.json');

@@ -559,3 +559,30 @@ body.menu-open .drawer, body.menu-open .side { transform: none; }
   .langs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .crow { grid-template-columns: 40px 1fr auto; }
 }
+
+/* header v3: menu left · logo centred · emergency icon right (every screen size) */
+.hdr3 .in { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; flex-wrap: nowrap; }
+.hdr3 .menu-btn { display: inline-flex; justify-self: start; gap: 8px; width: auto; min-width: 44px; height: 44px; padding: 0 12px; }
+.hdr3 .mlbl { font-size: 14px; font-weight: 600; color: var(--forest); }
+.hdr3 .brand { justify-self: center; margin: 0; }
+.hdr3 .hdr-right { justify-self: end; }
+.hdr3 .emg { width: 46px; height: 46px; border-radius: 23px; background: var(--red); display: inline-flex; align-items: center; justify-content: center; box-shadow: 0 10px 22px -12px rgba(180,35,24,.8); transition: transform .12s; }
+.hdr3 .emg:hover { transform: scale(1.06); }
+.drawer, .drawer-bg { display: flex; }
+.drawer-bg { display: block; }
+@media (max-width: 900px) {
+  .hdr3 .in { grid-template-columns: 44px 1fr 44px; padding: 10px 14px; }
+  .hdr3 .mlbl { display: none; }
+  .hdr3 .menu-btn { padding: 0; width: 44px; }
+  .hdr3 .brand { font-size: 24px; margin: 0; }
+  .hdr3 .emg { width: 44px; height: 44px; }
+}
+
+/* update popup */
+.update-pop { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 300; display: flex; gap: 14px; align-items: center; width: min(520px, calc(100vw - 24px)); padding: 14px 14px 14px 16px; border-radius: 18px; background: linear-gradient(150deg, #24503A, #16301F); color: var(--paper); box-shadow: 0 30px 60px -24px rgba(10,20,14,.7); animation: upin .35s ease-out; }
+@keyframes upin { from { opacity: 0; transform: translate(-50%, 16px); } to { opacity: 1; transform: translate(-50%, 0); } }
+.update-pop .up-ic { width: 40px; height: 40px; border-radius: 12px; background: var(--terra); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.update-pop .up-tx { flex-grow: 1; min-width: 0; }
+.update-pop .up-tx b { display: block; font-size: 15px; }
+.update-pop .up-tx span { display: block; font-size: 13px; color: #C9D5CC; }
+.update-pop .up-x { background: transparent; border: 0; cursor: pointer; padding: 4px; display: flex; }
