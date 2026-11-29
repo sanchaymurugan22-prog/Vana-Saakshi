@@ -1,0 +1,133 @@
+// End-to-end test of the whole claim process through the HTTP API (no browser, no API key).
+process.env.PORT = 0;
+process.env.GROQ_API_KEY = '';
+const assert = require('assert');
+const store = require('../lib/store');
+store.reset();
+const { server } = require('../server');
+
+let base;
+async function api(method, path, body, token) {
+  const res = await fetch(base + path, { method, headers: Object.assign({ 'Content-Type': 'application/json' }, token ? { Authorization: 'Bearer ' + token } : {}), body: body ? JSON.stringify(body) : undefined });
+  const data = await res.json();
+  if (!res.ok) throw Object.assign(new Error(data.error), { status: res.status });
+  return data;
+}
+async function call(phone, lines) {
+  let r = await api('POST', '/api/phone/call', { phone });
+  const log = [r.say];
+  for (const l of lines) {
+    const body = typeof l === 'object' ? l : { text: l };
+    r = await api('POST', `/api/phone/${r.callId}/input`, body);
+    if (r.say) log.push(r.say);
+    if (r.done) break;
+  }
+  const end = await api('POST', `/api/phone/${r.callId}/hangup`);
+  return { last: r, log, call: end.call };
+}
+async function login(phone) {
+  const o = await api('POST', '/api/auth/otp', { phone });
+  const v = await api('POST', '/api/auth/verify', { phone, otp: o.demoOtp });
+  return v.token;
+}
+
+(async () => {
+  await new Promise(r => server.listen(0, r));
+  base = 'http://127.0.0.1:' + server.address().port;
+  const LAKSHMI = '9843012345';
+
+  // 1. Family files a claim by phone (one answer misheard, crops by keypad)
+  const filed = await call(LAKSHMI, [
+    "I want papers for my family's land", 'My name is Lakshmi', 'yes', 'Raman', 'yes', 'five', 'yes', 'Sholur', 'yes',
+    'about forty years', 'yes', 'mmm', 'hmm', { digit: '1' }, { digit: '2' }, { digit: '#' }, 'yes',
+    'Maadhan', 'yes', 'the forest', 'yes', 'Chinnan', 'yes', 'a small stream', 'yes', 'yes, submit'
+  ]);
+  const claimId = filed.call.claimId;
+  assert.ok(/^VS-\d{4}$/.test(claimId), 'claim filed: ' + filed.log.slice(-3).join(' | '));
+  let c = store.findClaim(claimId);
+  assert.deepStrictEqual(c.form.crops, ['Ragi', 'Little millet']);
+  assert.strictEqual(c.form.years, 40);
+  assert.strictEqual(c.stage, 2);
+  console.log('✓ claim filed by phone:', claimId, c.form);
+
+  // 2. Two witnesses call
+  const w1 = await call('9486033120', ['I want to give witness for a land claim', claimId.slice(3), 'Maadhan', '71', 'Sholur', 'My field is next to hers', 'Ragi and some millet', 'From her father in law time, more than 35 years', 'Forest, and my own field', 'Chinnan', 'A small stream', 'No, only a stone wall']);
+  const w2 = await call('9442211066', ['witness', 'two zero four one'.replace('two zero four one', claimId.slice(3)), 'Kethi', '66', 'Sholur', 'Same village, I graze goats there', 'Ragi', 'Forty years', 'Maadhan', 'Chinnan', 'Stream', 'No']);
+  c = store.findClaim(claimId);
+  if (c.witnesses.length !== 2) { console.log(w1.log.join('\n'), '\n---\n', w2.log.join('\n')); }
+  assert.strictEqual(c.witnesses.length, 2);
+  console.log('✓ witnesses:', c.witnesses.map(w => `${w.name} ${w.score}/${w.total} flags=${w.flags.length}`).join(', '));
+  assert.strictEqual(c.stage, 3);
+
+  // 3. Family portal shows everything
+  const fam = await login(LAKSHMI);
+  const mine = await api('GET', '/api/my/claims', null, fam);
+  assert.strictEqual(mine.claims[0].id, claimId);
+  const calls = await api('GET', '/api/my/calls', null, fam);
+  assert.ok(calls.calls.length >= 3, 'calls in portal');
+  console.log('✓ portal:', mine.claims[0].statusText, '| calls:', calls.calls.length);
+
+  // 4. Field officer schedules visit -> callback rings Lakshmi's phone
+  const field = await login('9000000003');
+  await api('POST', `/api/claims/${claimId}/visit`, { date: new Date(Date.now() + 6 * 864e5).toISOString() }, field);
+  let inc = await api('GET', '/api/phone/incoming?phone=' + LAKSHMI);
+  assert.ok(inc.callback, 'callback ringing');
+  let cb = await api('POST', `/api/phone/callback/${inc.callback.id}/answer`);
+  let cbr = await api('POST', `/api/phone/${cb.callId}/input`, { text: 'Do I need any papers?' });
+  await api('POST', `/api/phone/${cb.callId}/hangup`);
+  console.log('✓ callback:', cb.say.slice(0, 90), '… →', cbr.say.slice(0, 60));
+
+  // 5. Field report with boundary
+  const { samplePlot } = require('../lib/geo');
+  const bd = samplePlot(11.3862, 76.6489, 2.4, 18, 4);
+  const w = store.findClaim(claimId).witnesses;
+  await api('POST', `/api/claims/${claimId}/report`, { boundary: bd, report: 'Walked with family', witnessChecks: { [w[0].id]: 'confirmed', [w[1].id]: 'confirmed' } }, field);
+  c = store.findClaim(claimId);
+  assert.strictEqual(c.stage, 4);
+  console.log('✓ field report:', c.fieldVisit.areaAcres, 'acres');
+
+  // 6. FRC records Gram Sabha (quorum check), then committees decide
+  const frc = await login('9000000002');
+  await assert.rejects(api('POST', `/api/claims/${claimId}/gramsabha`, { decision: 'approved', present: 50, women: 10 }, frc), /Quorum/);
+  await api('POST', `/api/claims/${claimId}/gramsabha`, { decision: 'approved', present: 50, women: 20 }, frc);
+  const com = await login('9000000004');
+  await api('POST', `/api/claims/${claimId}/decision`, { outcome: 'approve' }, com);
+  assert.strictEqual(store.findClaim(claimId).stage, 6);
+
+  // 7. Tampering is caught and blocks approval until restored
+  await api('POST', `/api/demo/tamper/${claimId}`);
+  let d = await api('GET', `/api/claims/${claimId}`, null, com);
+  assert.strictEqual(d.claim.seal.ok, false);
+  console.log('✓ tamper detected:', JSON.stringify(d.claim.seal.entries.find(e => !e.ok).changes));
+  await assert.rejects(api('POST', `/api/claims/${claimId}/decision`, { outcome: 'approve' }, com), /locked/);
+  await api('POST', `/api/claims/${claimId}/restore`, null, com);
+  await api('POST', `/api/claims/${claimId}/decision`, { outcome: 'approve' }, com);
+  c = store.findClaim(claimId);
+  assert.strictEqual(c.status, 'titled');
+  console.log('✓ title approved after restore');
+
+  // 8. Sign-up is for families only; the admin creates officer accounts
+  const fam2 = await api('POST', '/api/auth/signup', { role: 'officer', officerType: 'field', name: 'Sneaky', phone: '9111111112' });
+  const fv = await api('POST', '/api/auth/verify', { phone: '9111111112', otp: fam2.demoOtp });
+  assert.strictEqual(fv.user.role, 'user', 'sign-up can never create an officer');
+  const admin = await login('9000000001');
+  await assert.rejects(api('POST', '/api/admin/officers', { role: 'field', name: 'Fake', phone: '9111111113', officerId: 'TN-XX-9999', area: 'Kotagiri' }, admin), /not in the department list/);
+  const made = await api('POST', '/api/admin/officers', { role: 'field', name: 'K. Meena', phone: '9111111111', officerId: 'TN-FD-3310', area: 'Kotagiri range' }, admin);
+  await login('9111111111');
+  await api('POST', `/api/admin/officers/${made.user.id}`, { action: 'deactivate' }, admin);
+  await assert.rejects(login('9111111111'), /switched off/);
+  console.log('✓ families sign up; admin creates officers (ID checked) and can switch them off');
+
+  // 9. Other call types
+  const em = await call('9000011111', ['a snake bit my son']);
+  assert.ok(/108/.test(em.last.say));
+  const st = await call(LAKSHMI, ['what happened to my claim', 'no']);
+  console.log('✓ emergency + status calls:', st.log[1].slice(0, 80));
+
+  const chain = require('../lib/ledger').verifyChain(store.db);
+  assert.ok(chain.ok);
+  console.log('✓ ledger chain intact,', chain.length, 'entries');
+  console.log('\nALL TESTS PASSED');
+  server.close();
+  store.reset();
+})().catch(e => { console.error('✗ FAILED:', e.message); process.exit(1); });
