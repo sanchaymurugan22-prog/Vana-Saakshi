@@ -307,7 +307,7 @@ VS.route('/frc', async (app) => {
           <td>${witnessPill(c)}</td><td>${stagePill(c)}</td>
           <td style="text-align:right">${c.status === 'active' && c.stage === 1 && !c.frcReturn ? `<button class="btn accent sm" data-open="${c.id}">Review</button>` : c.status === 'active' && c.stage === 2 && c.witnesses.some(w => !w.frc) ? `<button class="btn accent sm" data-open="${c.id}">Review</button>` : c.status === 'active' && c.stage === 2 ? `<button class="btn ghost sm" data-remind="${c.id}">Remind family</button>` : c.status === 'active' && c.stage === 4 ? `<button class="btn primary sm" data-gs="${c.id}">Record Gram Sabha</button>` : `<button class="btn ghost sm" data-open="${c.id}">Open</button>`}</td></tr>`).join('') || `<tr><td colspan="6" class="muted" style="padding:22px 14px">No claims yet. When a family calls the toll-free line, their claim appears here automatically.</td></tr>`}
       </tbody></table></div>
-      <aside class="stack" style="flex:1 1 280px;gap:18px">
+      <aside class="stack frc-aside" style="flex:1 1 280px;gap:18px">
         <div class="card dark stack" style="gap:10px">
           <span class="label" style="color:#E9B98F">Next Gram Sabha</span>
           <span class="serif" style="font-size:28px;line-height:1.1">${nextSunday().toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })}, 10 am</span>
