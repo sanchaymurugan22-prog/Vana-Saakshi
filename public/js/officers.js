@@ -122,8 +122,8 @@ VS.route('/case/:id', async (app, params, id) => {
           ${ico(cl.direction === 'out' ? 'out' : cl.kind === 'witness' ? 'users' : 'in', cl.direction === 'out' ? 'terracotta' : 'forest', 18)}
           <span class="sp-call-m"><b>${esc(cl.summary)}</b><span>${fmt.dt(cl.at)} · ${fmt.dur(cl.durationSec)} · ${esc(OFF_KIND[cl.kind] || 'Call')}${cl.docNo ? ' · ' + cl.docNo : ''}</span></span>
           <span class="sp-call-go">Read call ${icon('arrow', '#1E3B2C', 15, 2)}</span></button>`).join('')}</div>` : ''}
-      ${seals.length ? `<h3 class="cd-h">Sealed in this step</h3><div class="sp-seals">${seals.map(x => `<div>${icon('lock', '#1E7A46', 15, 2)}<span><b>${esc(x.name)}</b><span class="mono">Block #${x.block} · ${x.contentHash.slice(0, 10)}…${x.contentHash.slice(-6)}</span></span>${pill('Sealed', 'green', 'check')}</div>`).join('')}</div>` : ''}
-      ${next ? `<div class="sp-next">${icon('arrow', '#B4471F', 16, 2)}<span><b>${s.state === 'current' ? 'What to do now' : 'Next'}</b>${esc(next)}</span></div>` : ''}
+      ${seals.length && ['committee', 'admin'].includes(u.role) ? `<h3 class="cd-h">Sealed in this step</h3><div class="sp-seals">${seals.map(x => `<div>${icon('lock', '#1E7A46', 15, 2)}<span><b>${esc(x.name)}</b><span class="mono">Block #${x.block} · ${x.contentHash.slice(0, 10)}…${x.contentHash.slice(-6)}</span></span>${pill('Sealed', 'green', 'check')}</div>`).join('')}</div>` : ''}
+      ${next && !(s.state === 'current' && ['frc', 'field'].includes(u.role)) ? `<div class="sp-next">${icon('arrow', '#B4471F', 16, 2)}<span><b>${s.state === 'current' ? 'What to do now' : 'Next'}</b>${esc(next)}</span></div>` : ''}
       <div class="sp-nav">
         ${i > 0 ? `<button class="btn ghost sm" data-go="${i - 1}">${icon('back', '#1E3B2C', 14, 2)}${esc(rec.steps[i - 1].name)}</button>` : '<span></span>'}
         ${i < 7 ? `<button class="btn ghost sm" data-go="${i + 1}">${esc(rec.steps[i + 1].name)}${icon('arrow', '#1E3B2C', 14, 2)}</button>` : ''}
@@ -152,8 +152,8 @@ VS.route('/case/:id', async (app, params, id) => {
     c.status === 'active' && c.stage === 4 && u.role === 'frc' ? `<button class="btn accent" id="gsrec">${icon('vote', '#FBF7EE', 16, 2)}Record Gram Sabha</button>` : '',
     u.role === 'committee' ? `<a class="btn ghost" href="#/review/${c.id}">${icon('shield', '#1E3B2C', 16, 2)}Review &amp; decide</a>` : '',
     isField && fvSched ? `<a class="btn accent" href="#/field/${c.id}">${icon('map', '#FBF7EE', 16, 2)}Start field visit</a>` : '',
-    `<button class="btn primary" id="opendoc">${icon('doc', '#FBF7EE', 16, 2)}Case record</button>`
-  ].join('');
+    ['committee', 'admin'].includes(u.role) && `<button class="btn primary" id="opendoc">${icon('doc', '#FBF7EE', 16, 2)}Case record</button>`
+  ].filter(Boolean).join('');
 
   app.innerHTML = VS.officerShell(back[1], `
     <a class="backlink" href="${back[0]}">${icon('back', '#1E3B2C', 16, 2)}${back[1]}</a>
@@ -161,7 +161,13 @@ VS.route('/case/:id', async (app, params, id) => {
       <div style="min-width:0">${title(`Claim <em>${esc(c.id)}</em> <span class="spill ${statusPill[1]} big"><i></i>${esc(statusPill[0])}</span>`, `${esc(f.name)} · ${esc(f.village)}, ${esc(f.district)} · ${c.type === 'community' ? 'Community rights (Form B)' : c.type === 'cfr' ? 'Forest resource (Form C)' : 'Individual land (Form A)'} · filed ${c.filedVia === 'phone' ? 'by phone' : 'by FRC'} on ${fmt.date(c.createdAt)}`)}</div>
       <div class="cp-acts">${acts}</div>
     </header>
-    <section class="card cp-sum" aria-label="Case summary">
+    <section class="card of-task" data-roles="frc field" aria-label="What to do now">
+      <div class="of-task-l"><span class="label" style="color:var(--terra)">What to do now</span><p>${esc(c.status !== 'active' ? 'Nothing to do on this claim.' : offNext(rec.steps[Math.min(c.stage, 7)]) || 'Nothing for you right now. You will see this claim again when it needs you.')}</p></div>
+      <div class="of-task-s">${u.role === 'field'
+        ? `<div><b>${c.fieldVisit.status === 'scheduled' ? fmt.short(c.fieldVisit.date) + ', ' + fmt.time(c.fieldVisit.date) : 'Not fixed'}</b><span>Visit</span></div><div><b>${esc(f.village)}</b><span>Village</span></div><div><b>${okW}/2</b><span>Witnesses to re-check</span></div>`
+        : `<div><b>${c.status === 'titled' ? '8/8' : c.stage + 1 + '/8'}</b><span>${esc(c.stageName)}</span></div><div><b>${c.days}</b><span>Day${c.days === 1 ? '' : 's'} at this step</span></div><div><b>${okW}/2</b><span>Witnesses confirmed</span></div>`}</div>
+    </section>
+    <section class="card cp-sum" data-roles="committee admin" aria-label="Case summary">
       <div class="cp-sum-l"><div class="between"><span class="label">Case summary</span><span class="ai-badge">${VS.botAvatar(16)}Prepared by Saathi AI</span></div><p class="cp-sum-p">${esc(rec.summary)}</p></div>
       <div class="cp-stats">
         <div><b>${c.status === 'titled' ? '8/8' : c.stage + 1 + '/8'}</b><span>${c.status === 'titled' ? 'Complete' : 'Step · ' + esc(c.stageName)}</span></div>
@@ -173,11 +179,19 @@ VS.route('/case/:id', async (app, params, id) => {
     </section>
     <div class="cp-grid">
       <div class="cp-col a">
-        <section class="card cp-prog" aria-label="Progress">
+                <section class="card of-people" data-roles="field" aria-label="People at the visit">
+          <span class="label">People at the visit</span>
+          <div class="ofp">
+            <div class="ofp-r"><span class="avatar" style="width:40px;height:40px;font-size:18px">${esc(f.name[0])}</span><span class="ofp-t"><b>${esc(f.name)}</b><span>Claimant · ${f.familySize} people</span></span><a class="ofp-call" href="tel:+91${c.claimantPhone}" aria-label="Call ${esc(f.name)}">${icon('phone', '#1E3B2C', 16, 2)}</a></div>
+            ${rec.frcUser ? `<div class="ofp-r"><span class="avatar" style="width:40px;height:40px;font-size:18px;background:var(--terra)">${esc(rec.frcUser.name[0])}</span><span class="ofp-t"><b>${esc(rec.frcUser.name)}</b><span>FRC member · ${esc(f.village)}</span></span><a class="ofp-call" href="tel:+91${rec.frcUser.phone}" aria-label="Call ${esc(rec.frcUser.name)}">${icon('phone', '#1E3B2C', 16, 2)}</a></div>` : ''}
+            ${c.witnesses.filter(w => w.frc && w.frc.decision === 'accepted').map(w => { const diff = (w.answers || []).filter(a => !a.match); return `<div class="ofp-r"><span class="avatar" style="width:40px;height:40px;font-size:18px;background:#5B6B4E">${esc(w.name[0])}</span><span class="ofp-t"><b>${esc(w.name)}${w.age ? ', ' + esc(w.age) : ''}</b><span>Witness · ${w.score}/${w.total} match${diff.length ? ' · ask again: ' + diff.map(a => ({ years: 'years', crops: 'crops', north: 'north side', east: 'east side', south: 'south side', west: 'west side' }[a.key] || a.key)).join(', ') : ''}</span></span><a class="ofp-call" href="tel:+91${w.phone}" aria-label="Call ${esc(w.name)}">${icon('phone', '#1E3B2C', 16, 2)}</a></div>`; }).join('')}
+          </div>
+        </section>
+        <section class="card cp-prog" data-roles="frc committee admin" aria-label="Progress">
           <div class="between"><span class="label">Progress</span><span class="small muted">Tap a step</span></div>
           <ol class="psteps">${progress}</ol>
         </section>
-        <section class="card of-fam" aria-label="The family">
+        <section class="card of-fam" data-roles="frc committee admin" aria-label="The family">
           <span class="label">The family</span>
           <div class="pf-frc"><span class="avatar" style="width:48px;height:48px;font-size:22px">${esc(f.name[0])}</span><span><b>${esc(f.name)}</b><span>${f.spouse && f.spouse !== 'None' ? 'With ' + esc(f.spouse) + ' · ' : ''}${f.familySize} people</span></span></div>
           <div class="of-kv"><span>Phone</span><b>${fmt.phone(c.claimantPhone)}</b></div>
@@ -187,7 +201,7 @@ VS.route('/case/:id', async (app, params, id) => {
         </section>
       </div>
       <div class="cp-col b">
-        <section class="card cp-step" id="stepbox" aria-live="polite">${stepHtml(sel)}</section>
+        <section class="card cp-step" data-roles="frc committee admin" id="stepbox" aria-live="polite">${stepHtml(sel)}</section>
         ${isField ? (() => {
           const d0 = fvSched ? new Date(c.fieldVisit.date) : (() => { const d = new Date(Date.now() + 864e5); d.setHours(10, 0, 0, 0); return d; })();
           const local = new Date(d0.getTime() - d0.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
@@ -201,12 +215,6 @@ VS.route('/case/:id', async (app, params, id) => {
               <div class="note small">When you save, Vana Saakshi <b>calls ${esc(f.name)} automatically</b> with the date, in Tamil, and sends an SMS. No papers are needed, just the family at the land.</div>
               <div class="frc-btns" style="justify-content:flex-start">${fvSched ? `<button class="btn ghost" id="vsave">${icon('cal', '#1E3B2C', 16, 2)}Change date &amp; call again</button><a class="btn accent" href="#/field/${c.id}">${icon('map', '#FBF7EE', 16, 2)}Start field visit</a>` : `<button class="btn accent" id="vsave">${icon('out', '#FBF7EE', 16, 2)}Fix date &amp; call the family</button>`}</div>
             </div>
-            <ul class="frc-checks fv-who">
-              <li class="ok">${icon('users', '#1E7A46', 15, 2.2)}<span><b>${esc(f.name)}</b> · the family, at their land</span></li>
-              <li class="ok">${icon('users', '#1E7A46', 15, 2.2)}<span><b>${esc(rec.frc || 'FRC member')}</b> · ${esc(f.village)} FRC</span></li>
-              ${c.witnesses.filter(w => w.frc && w.frc.decision === 'accepted').map(w => `<li class="ok">${icon('check', '#1E7A46', 15, 2.4)}<span><b>${esc(w.name)}</b> · witness, check in person (${w.score}/${w.total})</span></li>`).join('')}
-              ${people.length ? `<li class="ok">${icon('map', '#1E7A46', 15, 2.2)}<span>Neighbours told: <b>${people.map(esc).join(', ')}</b></span></li>` : ''}
-            </ul>
           </div>
         </section>`; })() : ''}
         ${isFrc && c.stage === 1 ? `<section class="card frc-rev" aria-label="Your check">
@@ -223,18 +231,29 @@ VS.route('/case/:id', async (app, params, id) => {
           <div class="frc-btns"><button class="btn ghost" id="sendback">${icon('back', '#1E3B2C', 16, 2)}Send back for correction</button><button class="btn primary" id="accept">${icon('check', '#FBF7EE', 16, 2.4)}Accept claim</button></div>
           <p class="small muted" style="margin:0">Your decision is sealed in the ledger, and ${esc(f.name)} gets a call straight away.</p>
         </section>` : ''}
-        <section class="card cp-form" aria-label="Claim form">
+        <section class="card of-land" data-roles="field" aria-label="Land to walk">
+          <div class="between"><span class="label">Land to walk</span><span class="small muted">From the sealed claim form</span></div>
+          <div class="of-compass">
+            <div class="n"><span>North</span><b>${esc(nb.north)}</b></div>
+            <div class="w"><span>West</span><b>${esc(nb.west)}</b></div>
+            <div class="mid">${icon('land', '#1E3B2C', 22, 2)}<b>${esc(f.name)}'s land</b><span>${esc(f.village)}</span></div>
+            <div class="e"><span>East</span><b>${esc(nb.east)}</b></div>
+            <div class="s"><span>South</span><b>${esc(nb.south)}</b></div>
+          </div>
+          <div class="grid-kv cp-kv">${kv('Years farmed', f.years + ' years')}${kv('Crops', esc((f.crops || []).join(', ')))}${kv('Village', esc(f.village + ', ' + f.district))}</div>
+        </section>
+        <section class="card cp-form" data-roles="frc committee admin" aria-label="Claim form">
           <div class="between"><span class="label">Claim form · filled from the call</span>${c.seal.ok ? pill('Sealed · unchanged', 'green', 'check') : pill('Changed after sealing', 'red', 'x')}</div>
           <div class="grid-kv cp-kv">${[['Claimant', f.name], ['Husband / wife', f.spouse], ['Family', f.familySize + ' people'], ['Village', f.village + ', ' + f.district], ['Years farmed', f.years + ' years'], ['Crops', (f.crops || []).join(', ')], ['North', nb.north], ['East', nb.east], ['South', nb.south], ['West', nb.west]].map(([k, v]) => kv(k, esc(v))).join('')}</div>
           <div class="small muted" style="margin-top:12px">${icon('lock', '#6B6250', 14)} Seal ${formEntry ? formEntry.expected.slice(0, 6) + '…' + formEntry.expected.slice(-6) + ' · block #' + formEntry.index : ''}</div>
         </section>
-        <section class="card cp-wit" aria-label="Witness statements">
+        <section class="card cp-wit" data-roles="frc committee admin" aria-label="Witness statements">
           <div class="between"><span class="label">Witness statements · ${okW} of 2 confirmed</span><span class="small muted">${c.stage < 2 ? 'Elders can call after you accept the claim' : 'Answers are compared with the claim form'}</span></div>
           ${witnessHtml}
         </section>
-        ${c.fieldVisit.status !== 'none' ? `<section class="card"><span class="label">Field visit</span><div class="grid-kv cp-kv">${c.fieldVisit.status === 'scheduled' ? kv('Date', fmt.dt(c.fieldVisit.date)) + kv('Officer', esc(c.fieldVisit.officer)) + kv('Status', 'Scheduled') : kv('Measured', c.fieldVisit.areaAcres + ' acres') + kv('Boundary points', c.fieldVisit.boundary.length) + kv('Photos', c.fieldVisit.photos.length) + kv('Officer', esc(c.fieldVisit.officer)) + kv('Done', fmt.date(c.fieldVisit.doneAt))}</div>${c.fieldVisit.report ? `<p class="small" style="margin:10px 0 0">${esc(c.fieldVisit.report)}</p>` : ''}</section>` : ''}
+        ${c.fieldVisit.status !== 'none' ? `<section class="card" data-roles="frc committee admin"><span class="label">Field visit</span><div class="grid-kv cp-kv">${c.fieldVisit.status === 'scheduled' ? kv('Date', fmt.dt(c.fieldVisit.date)) + kv('Officer', esc(c.fieldVisit.officer)) + kv('Status', 'Scheduled') : kv('Measured', c.fieldVisit.areaAcres + ' acres') + kv('Boundary points', c.fieldVisit.boundary.length) + kv('Photos', c.fieldVisit.photos.length) + kv('Officer', esc(c.fieldVisit.officer)) + kv('Done', fmt.date(c.fieldVisit.doneAt))}</div>${c.fieldVisit.report ? `<p class="small" style="margin:10px 0 0">${esc(c.fieldVisit.report)}</p>` : ''}</section>` : ''}
       </div>
-      <div class="cp-col c">
+      <div class="cp-col c" data-roles="committee admin">
         <aside class="card cp-doc" aria-label="Case record">
           <div class="between"><span class="label">Case record</span>${rec.sealOk ? pill('Sealed · original', 'green', 'check') : pill('Changed after sealing', 'red', 'x')}</div>
           <button class="cd-thumb cp-thumb" id="preview" aria-label="Open the case record"><iframe tabindex="-1" title="Case record thumbnail" id="thumb"></iframe><span class="cd-thumb-h">${icon('eye', '#FBF7EE', 16, 2)}Preview</span></button>
@@ -250,12 +269,15 @@ VS.route('/case/:id', async (app, params, id) => {
       </div>
     </div>`);
 
+  $$('[data-roles]', app).forEach(el => { if (!el.dataset.roles.split(' ').includes(u.role)) el.remove(); });
+  const grid = $('.cp-grid', app); if (grid && !$('.cp-col.c', app)) grid.classList.add('two', 'r-' + u.role);
   const wire = () => {
     $$('[data-go]', app).forEach(b => b.onclick = () => pick(+b.dataset.go, true));
     $$('[data-call]', app).forEach(b => b.onclick = () => { const cl = (c.calls || []).find(x => x.id === b.dataset.call); const r = rec.calls.find(x => x.id === b.dataset.call); if (cl) officerCallModal(cl, r && r.docNo); });
   };
   const pick = (i, scroll) => {
     sel = i;
+    if (!$('#stepbox', app)) return;
     $('#stepbox', app).innerHTML = stepHtml(i);
     $$('.ps', app).forEach(b => { const on = +b.dataset.step === i; b.classList.toggle('sel', on); b.setAttribute('aria-pressed', on); b.querySelector('svg:last-child').setAttribute('stroke', on ? '#B4471F' : '#B9AE96'); });
     history.replaceState(null, '', `#/case/${c.id}?step=${i}`);
@@ -264,11 +286,11 @@ VS.route('/case/:id', async (app, params, id) => {
   };
   $$('.ps', app).forEach(b => b.onclick = () => pick(+b.dataset.step, true));
   wire();
-  $('#thumb', app).srcdoc = docHtml;
-  $('#preview', app).onclick = () => VS.openDocument(docHtml, docName);
-  $('#opendoc', app).onclick = () => VS.openDocument(docHtml, docName);
-  $('#dl', app).onclick = () => { VS.downloadFile(docName + '.html', docHtml); toast('Case record downloaded.'); };
-  $('#pdf', app).onclick = () => VS.printDocument(docHtml);
+  if ($('#thumb', app)) $('#thumb', app).srcdoc = docHtml;
+  if ($('#preview', app)) $('#preview', app).onclick = () => VS.openDocument(docHtml, docName);
+  if ($('#opendoc', app)) $('#opendoc', app).onclick = () => VS.openDocument(docHtml, docName);
+  if ($('#dl', app)) $('#dl', app).onclick = () => { VS.downloadFile(docName + '.html', docHtml); toast('Case record downloaded.'); };
+  if ($('#pdf', app)) $('#pdf', app).onclick = () => VS.printDocument(docHtml);
   const done = (msg) => { toast(msg); VS.render(); };
   const vs = $('#vsave', app);
   if (vs) vs.onclick = async () => {
