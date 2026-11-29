@@ -290,8 +290,9 @@ VS.route('/frc', async (app) => {
   claims.forEach(c => {
     activity.push({ at: c.createdAt, text: `New claim ${c.id} (${c.name}) · ${c.filedVia === 'phone' ? 'by phone' : 'by FRC'}` });
   });
-  const det = await Promise.all(claims.filter(c => c.witnesses.length).slice(0, 12).map(c => api('GET', '/api/claims/' + c.id).then(r => r.claim)));
+  const det = await Promise.all(claims.slice(0, 12).map(c => api('GET', '/api/claims/' + c.id).then(r => r.claim)));
   det.forEach(c => c.witnesses.forEach(w => activity.push({ at: w.at, text: `Witness ${w.name} for ${c.id} · ${w.score}/${w.total}` })));
+  det.forEach(c => (c.frcChecks || []).filter(x => x.kind === 'claim').forEach(x => activity.push({ at: x.at, text: `You ${x.decision === 'accepted' ? 'accepted' : 'sent back'} claim ${c.id}` })));
   activity.sort((a, b) => b.at.localeCompare(a.at));
   app.innerHTML = VS.officerShell('Village claims', `
     <div class="between" style="align-items:flex-end">${title(`${esc(u.area)} village <em>claims</em>`, 'Forest Rights Committee · claims from the phone line arrive here automatically')}
@@ -303,7 +304,7 @@ VS.route('/frc', async (app) => {
           <td class="mono"><b>${c.id}</b></td><td><span class="nm">${esc(c.name)}</span><span class="small muted" style="display:block">${c.familySize} people</span></td>
           <td>${c.filedVia === 'phone' ? pill('Phone call', 'forest', 'in') : pill('Filed by FRC', 'neutral', 'users')}</td>
           <td>${witnessPill(c)}</td><td>${stagePill(c)}</td>
-          <td style="text-align:right">${c.status === 'active' && c.stage === 1 && !c.frcReturn ? `<button class="btn accent sm" data-open="${c.id}">Review claim</button>` : c.status === 'active' && c.stage === 2 && c.witnesses.some(w => !w.frc) ? `<button class="btn accent sm" data-open="${c.id}">Check witnesses</button>` : c.status === 'active' && c.stage === 2 ? `<button class="btn ghost sm" data-remind="${c.id}">Remind family</button>` : c.status === 'active' && c.stage === 4 ? `<button class="btn primary sm" data-gs="${c.id}">Record Gram Sabha</button>` : `<button class="btn ghost sm" data-open="${c.id}">Open</button>`}</td></tr>`).join('') || `<tr><td colspan="6" class="muted" style="padding:22px 14px">No claims yet. When a family calls the toll-free line, their claim appears here automatically.</td></tr>`}
+          <td style="text-align:right">${c.status === 'active' && c.stage === 1 && !c.frcReturn ? `<button class="btn accent sm" data-open="${c.id}">Review</button>` : c.status === 'active' && c.stage === 2 && c.witnesses.some(w => !w.frc) ? `<button class="btn accent sm" data-open="${c.id}">Review</button>` : c.status === 'active' && c.stage === 2 ? `<button class="btn ghost sm" data-remind="${c.id}">Remind family</button>` : c.status === 'active' && c.stage === 4 ? `<button class="btn primary sm" data-gs="${c.id}">Record Gram Sabha</button>` : `<button class="btn ghost sm" data-open="${c.id}">Open</button>`}</td></tr>`).join('') || `<tr><td colspan="6" class="muted" style="padding:22px 14px">No claims yet. When a family calls the toll-free line, their claim appears here automatically.</td></tr>`}
       </tbody></table></div>
       <aside class="stack" style="flex:1 1 280px;gap:18px">
         <div class="card dark stack" style="gap:10px">

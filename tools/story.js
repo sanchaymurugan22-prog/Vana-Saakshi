@@ -63,6 +63,47 @@ async function call(phone, lang, lines) {
   ]);
   console.log(one.log.join('\n'));
   if (!one.call.claimId) throw new Error('claim was not filed');
+  const claimId = one.call.claimId;
+
+  // Chapter 2: Ramesh, the Sholur FRC member, checks the claim and accepts it (29 Nov, 7:40 pm).
+  clock = RealDate.parse('2026-11-29T14:10:00Z');
+  const otp = await req('POST', '/api/auth/otp', { phone: '9000000002' });
+  const { token } = await req('POST', '/api/auth/verify', { phone: '9000000002', otp: otp.demoOtp });
+  const asFrc = (m, p, body) => api.handle({ method: m, path: p, headers: { authorization: 'Bearer ' + token }, body }).then(r => { if (r.status !== 200) throw new Error(p + ': ' + r.data.error); return r.data; });
+  await asFrc('POST', `/api/claims/${claimId}/frc-review`, { decision: 'accept', note: 'Form complete. Boundaries match the Sholur village map, and Maran on the north side is a known neighbour.' });
+  console.log('\n--- Ramesh accepted', claimId);
+
+  // Chapter 3: the automatic call (and SMS) to Sanchay, one minute later.
+  tick(60);
+  const cb = store.db.callbacks.find(c => c.phone === SANCHAY && c.status === 'ringing');
+  let r = await req('POST', `/api/phone/callback/${cb.id}/answer`, {});
+  const cbLog = ['AI: ' + r.say];
+  tick(40);
+  r = await req('POST', `/api/phone/${r.callId}/input`, { text: 'Okay, thank you. I will ask the elders.' });
+  cbLog.push('SANCHAY: Okay, thank you. I will ask the elders.', 'AI: ' + r.say);
+  tick(5);
+  await req('POST', `/api/phone/${r.callId}/hangup`, {});
+  console.log(cbLog.join('\n'));
+
+  // Chapter 4: two village elders call and give witness (29 Nov, 8:55 pm and 9:30 pm).
+  clock = RealDate.parse('2026-11-29T15:25:00Z');
+  const maran = await call('9486033120', 'ta', [
+    'Vanakkam. I want to give witness for a land claim.', claimId.slice(3),
+    'My name is Maran', '64', 'Sholur', 'My field is on the north side of his land. We are neighbours.',
+    'Ragi, beans and some pepper', 'From his grandfather\'s time, more than thirty years',
+    "That is my own field, Maran's field", 'A small stream', "Rangan's coffee estate", 'No, nothing'
+  ]);
+  console.log('\n' + maran.log.join('\n'));
+  clock = RealDate.parse('2026-11-29T16:00:00Z');
+  const bomman = await call('9442211066', 'ta', [
+    'I want to give witness', claimId.slice(3),
+    'Bomman', '70', 'Sholur', 'I graze my cattle near his land every day',
+    'Ragi and beans', 'Thirty years, from when his grandfather was alive',
+    'Maran', 'The stream', 'I do not know the west side well', 'No'
+  ]);
+  console.log('\n' + bomman.log.join('\n'));
+  const c = store.findClaim(claimId);
+  console.log('\nStage', c.stage, '· witnesses', c.witnesses.map(w => `${w.name} ${w.score}/${w.total} flags=${JSON.stringify(w.flags)} frc=${w.frc}`).join(' | '));
 
   const db = JSON.parse(JSON.stringify(store.db));
   db.sessions = {};
