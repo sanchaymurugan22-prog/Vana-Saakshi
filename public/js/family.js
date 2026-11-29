@@ -79,20 +79,37 @@ VS.route('/home', async (app) => {
     stat('#/calls', 'in', 'neutral', calls.length, 'Calls saved', calls.length ? 'Last: ' + fmt.rel(calls[0].at).replace(' · ', ', ') : 'None yet')
   ].join('');
 
-  const glance = claims.slice().sort((a, b) => URGENCY(a) - URGENCY(b)).slice(0, 5).map(c => {
-    const lbl = c.status === 'titled' ? 'Title approved' : c.status === 'rejected' ? 'Not accepted' : c.stageName;
-    return `<a class="gl" href="#/claim?id=${c.id}"><span class="gl-top"><b>${esc(c.id)}</b><span>${esc(lbl)}</span></span>${segbar(c)}</a>`;
-  }).join('');
+  // the green box: an overview of the claims only
+  const SHORT = ['Filed', 'FRC', 'Witnesses', 'Field visit', 'Gram Sabha', 'Sub-division', 'District', 'Title'];
+  const sorted = claims.slice().sort((a, b) => URGENCY(a) - URGENCY(b));
+  const groupCount = g => claims.filter(c => claimStatus(c).group === g).length;
+  const chips = [['action', 'Need action'], ['progress', 'In progress'], ['approved', 'Approved'], ['rejected', 'Not accepted']]
+    .filter(([g]) => groupCount(g)).map(([g, n]) => `<span class="cov-chip g-${g}"><i></i>${groupCount(g)} ${n.toLowerCase()}</span>`).join('');
+  const roomy = claims.length <= 2;
+  const stepper = c => `<ol class="stp" aria-label="Progress: step ${c.stage + 1} of 8">${SHORT.map((s, i) => {
+      let cls = i < c.stage ? 'done' : i === c.stage ? 'now' : '';
+      if (c.status === 'titled') cls = 'done';
+      if (c.status === 'rejected' && i === c.stage) cls = 'rej';
+      return `<li class="st ${cls}"><span class="sd">${cls === 'done' ? icon('check', '#16301F', 12, 3) : cls === 'rej' ? icon('x', '#fff', 11, 3) : ''}</span><span class="sl">${s}</span></li>`;
+    }).join('')}</ol>`;
+  const covCard = c => {
+    const s = claimStatus(c), ty = TYPE(c);
+    const where = c.status === 'titled' ? 'Title approved' : c.status === 'rejected' ? 'Decision: not accepted' : `Step ${c.stage + 1} of 8 · ${c.stageName}`;
+    const since = c.status === 'active' ? `${c.days === 0 ? 'since today' : c.days === 1 ? 'for 1 day' : 'for ' + c.days + ' days'}` : fmt.date((c.decision && c.decision.at) || c.stageSince);
+    return `<a class="cv" href="#/claim?id=${c.id}" aria-label="${c.id}, ${esc(s.label)}">
+      <div class="cv-top"><div><span class="cv-id">${esc(c.id)}</span><span class="cv-type">${icon(ty[0], '#9FB5A6', 14, 2)}${ty[2]} · ${ty[3]}</span></div><span class="cvp t-${s.tone}"><i></i>${esc(s.label)}</span></div>
+      ${stepper(c)}
+      ${roomy ? `<div class="cv-kv"><span><em>Claimant</em>${esc(c.form.name)}</span><span><em>Village</em>${esc(c.form.village)}</span><span><em>${c.type && c.type !== 'individual' ? 'Members' : 'Family'}</em>${esc(c.form.familySize)} people</span><span><em>Filed</em>${fmt.date(c.createdAt)} · ${c.filedVia === 'phone' ? 'by phone' : 'FRC'}</span></div>` : ''}
+      <div class="cv-foot"><span><b>${esc(where)}</b> ${since}</span><span class="cv-go">${icon('arrow', '#E9B98F', 16, 2)}</span></div>
+    </a>`;
+  };
 
-  const hero = up ? `<section class="hero ${up.tone === 'red' ? 'red' : ''}" aria-label="Next up">
-      <div class="hero-main">
-        <div><span class="k">${esc(up.k)} · ${esc(up.id)}</span>
-          <span class="big" style="display:block;margin-top:10px">${esc(up.big)}</span>
-          <span class="d" style="display:block;margin-top:8px">${esc(up.d)}</span></div>
-        <div class="facts">${(up.facts || []).map(([i, k, v]) => `<span class="fact">${icon(i, '#E9B98F', 17, 2)}<span><span class="fk">${esc(k)}</span><span class="fv">${esc(v)}</span></span></span>`).join('')}</div>
-        <span class="acts"><a class="btn light sm" href="#/claim?id=${up.id}">Open claim</a><button class="btn sm ghostd" id="hearup">${icon('speaker', '#F2EBDD', 14)}Hear it</button></span>
+  const hero = claims.length ? `<section class="hero cov" aria-label="Your claims">
+      <div class="cov-head">
+        <div><span class="k">Your claims</span><span class="cov-n">${claims.length} claim${claims.length === 1 ? '' : 's'}</span></div>
+        <div class="cov-chips">${chips}</div>
       </div>
-      <div class="hero-side"><span class="k2">Your claims at a glance</span><div class="gls">${glance}</div><a href="#/claim" class="hero-link">All ${claims.length} claim${claims.length === 1 ? '' : 's'} →</a></div>
+      <div class="cov-list ${claims.length === 1 ? 'one' : claims.length >= 3 ? 'many' : ''}">${sorted.map(covCard).join('')}</div>
     </section>`
     : `<section class="hero" aria-label="Get started"><div class="hero-main"><div><span class="k">Get started</span><span class="big" style="display:block;margin-top:10px">File your land claim by voice</span>
       <span class="d" style="display:block;margin-top:8px">Call ${VS.state.config.tollFree} from this number and say "I want to claim my land". It shows up here right away.</span></div>
@@ -134,7 +151,6 @@ VS.route('/home', async (app) => {
       </section>
     </div>`, 'fill');
 
-  const hu = $('#hearup', app); if (hu) hu.onclick = () => VS.voice.speak(`${up.big}. ${up.d}`);
 }, { roles: ['user'] });
 
 function callTitle(cl) {

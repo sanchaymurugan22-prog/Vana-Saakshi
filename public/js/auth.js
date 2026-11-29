@@ -73,12 +73,14 @@ VS.route('/login', (app, params) => {
     <p class="small" style="margin:0;text-align:center;color:var(--muted)">New family? <a href="#/signup" style="font-weight:600">Create an account</a> · or just call <b>${VS.state.config.tollFree}</b><br>Officers: sign in with the number your district admin gave you.</p>
     ${VS.state.config.demo ? `<details class="demo-acc">
       <summary><span>${icon('key', '#1E3B2C', 16, 2)}Demo accounts for judges</span><span class="chev">${icon('chevron', '#6B6250', 16, 2)}</span></summary>
+      <button type="button" class="demo-btn fam" data-p="9843012345"><span class="demo-av">S</span><span class="demo-tx"><b>Family · Sanchay</b><span>98430 12345 · filed claim VS-1001 by phone</span></span>${icon('arrow', '#1E3B2C', 16, 2)}</button>
       <div class="demo-grid">${DEMO_ACCOUNTS.map(([n, p]) => `<button type="button" class="demo-btn" data-p="${p}"><b>${n}</b><span>${p.slice(0, 5)} ${p.slice(5)}</span></button>`).join('')}</div>
+      <p class="demo-hint">Tap an account: the number and the code are filled in for you.</p>
       ${VS.local ? `<div class="demo-foot"><span>Live demo · data is saved in this browser only</span><a href="#" id="resetdemo">Reset demo data</a></div>` : ''}</details>` : ''}`);
   const rd = $('#resetdemo', app);
   if (rd) rd.onclick = async e => { e.preventDefault(); if (!confirm('Reset all demo data in this browser?')) return; await api('POST', '/api/demo/reset'); VS.signOut(true); toast('Demo data reset'); };
   const phone = $('#phone', app);
-  $$('[data-p]', app).forEach(b => b.onclick = () => { phone.value = b.dataset.p; phone.focus(); });
+  $$('[data-p]', app).forEach(b => b.onclick = () => { phone.value = b.dataset.p; $('#f', app).requestSubmit(); });
   $('#f', app).onsubmit = async e => {
     e.preventDefault();
     const btn = $('#send', app); btn.disabled = true;
@@ -126,8 +128,8 @@ VS.route('/verify', (app) => {
       <div class="otp" role="group" aria-label="6-digit code">${[0, 1, 2, 3, 4, 5].map(i => `<input inputmode="numeric" maxlength="1" aria-label="Digit ${i + 1}" data-i="${i}">`).join('')}</div>
       ${pend.demoOtp ? `<div style="display:flex;gap:12px;align-items:center;background:var(--sand);border-radius:10px;padding:12px 14px">
         <button type="button" class="playbtn" id="read" aria-label="Read the code aloud" style="width:38px;height:38px;border-radius:19px">${icon('speaker', '#FBF7EE', 18, 2)}</button>
-        <span class="small" style="color:var(--muted);flex-grow:1">Demo: no SMS gateway yet, so your code is <b style="color:var(--ink);letter-spacing:2px">${pend.demoOtp}</b></span>
-        <button type="button" class="btn ghost sm" id="fill">Fill</button></div>` : ''}
+        <span class="small" style="color:var(--muted);flex-grow:1">Demo: no SMS gateway yet, so your code <b style="color:var(--ink);letter-spacing:2px">${pend.demoOtp}</b> is filled in for you.</span>
+        <button type="button" class="btn ghost sm" id="fill">Fill again</button></div>` : ''}
       <div id="err" class="error hidden" role="alert"></div>
       <button class="btn primary lg block" id="ok">Verify &amp; continue</button>
     </form>`);
@@ -138,8 +140,12 @@ VS.route('/verify', (app) => {
     b.onpaste = e => { const d = (e.clipboardData.getData('text') || '').replace(/\D/g, '').slice(0, 6); if (d.length === 6) { e.preventDefault(); d.split('').forEach((c, j) => boxes[j].value = c); $('#f', app).requestSubmit(); } };
   });
   boxes[0].focus();
+  if (pend.demoOtp) {
+    // Demo: type the code into the boxes one digit at a time
+    pend.demoOtp.split('').forEach((c, j) => setTimeout(() => { if (!boxes[j].value) boxes[j].value = c; (boxes[j + 1] || $('#ok', app)).focus(); }, 180 + j * 90));
+  }
   if ($('#read', app)) $('#read', app).onclick = () => VS.voice.speak('Your code is ' + spoken);
-  if ($('#fill', app)) $('#fill', app).onclick = () => { pend.demoOtp.split('').forEach((c, j) => boxes[j].value = c); $('#f', app).requestSubmit(); };
+  if ($('#fill', app)) $('#fill', app).onclick = () => { pend.demoOtp.split('').forEach((c, j) => boxes[j].value = c); $('#ok', app).focus(); };
   $('#f', app).onsubmit = async e => {
     e.preventDefault();
     const otp = boxes.map(b => b.value).join('');
