@@ -702,15 +702,15 @@ body.menu-open .drawer, body.menu-open .side { transform: none; }
 .sa-chip:hover { background: var(--card); border-color: var(--forest); }
 .sa-thread { flex-grow: 1; overflow-y: auto; padding: 10px 24px 24px; }
 .sa-col { max-width: 780px; margin: 0 auto; display: flex; flex-direction: column; gap: 22px; }
-.sm { display: flex; gap: 14px; align-items: flex-start; }
-.sm.me { justify-content: flex-end; }
-.sm.me .tx { background: var(--forest); color: var(--card); padding: 12px 16px; border-radius: 18px 18px 4px 18px; max-width: 75%; font-size: 16px; line-height: 1.5; }
-.sm.ai .av { width: 32px; height: 32px; border-radius: 16px; background: var(--forest); display: flex; align-items: center; justify-content: center; flex-shrink: 0; margin-top: 2px; }
-.sm.ai .tx { font-size: 16px; line-height: 1.65; color: var(--ink); padding-top: 4px; max-width: 92%; }
-.sm .bl { font-weight: 600; white-space: nowrap; }
-.sm .typing { display: flex; gap: 5px; padding: 12px 0; }
-.sm .typing i { width: 8px; height: 8px; border-radius: 4px; background: var(--dash); animation: tp 1s infinite; }
-.sm .typing i:nth-child(2) { animation-delay: .15s; } .sm .typing i:nth-child(3) { animation-delay: .3s; }
+.sa-msg { display: flex; gap: 14px; align-items: flex-start; }
+.sa-msg.me { justify-content: flex-end; }
+.sa-msg.me .tx { background: var(--forest); color: var(--card); padding: 12px 16px; border-radius: 18px 18px 4px 18px; max-width: 75%; font-size: 16px; line-height: 1.5; }
+.sa-msg.ai .av { width: 32px; height: 32px; border-radius: 16px; background: var(--forest); display: flex; align-items: center; justify-content: center; flex-shrink: 0; margin-top: 2px; }
+.sa-msg.ai .tx { font-size: 16px; line-height: 1.65; color: var(--ink); padding-top: 4px; max-width: 92%; }
+.sa-msg .bl { font-weight: 600; white-space: nowrap; }
+.sa-msg .typing { display: flex; gap: 5px; padding: 12px 0; }
+.sa-msg .typing i { width: 8px; height: 8px; border-radius: 4px; background: var(--dash); animation: tp 1s infinite; }
+.sa-msg .typing i:nth-child(2) { animation-delay: .15s; } .sa-msg .typing i:nth-child(3) { animation-delay: .3s; }
 .sa-bottom { padding: 8px 24px 14px; flex-shrink: 0; }
 .sa-note { text-align: center; font-size: 12px; color: var(--label); margin: 8px 0 0; }
 .sa-side-bg { display: none; }
@@ -731,6 +731,6 @@ body.menu-open .drawer, body.menu-open .side { transform: none; }
   .sa-bottom { padding: 6px 12px 10px; }
   .sa-sugg { gap: 8px; }
   .sa-chip { height: 36px; font-size: 13px; padding: 0 12px; }
-  .sm.me .tx { max-width: 85%; }
+  .sa-msg.me .tx { max-width: 85%; }
 }
-.sm .tx { white-space: pre-line; }
+.sa-msg .tx { white-space: pre-line; }

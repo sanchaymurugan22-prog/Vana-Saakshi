@@ -2,7 +2,7 @@
    The same server engine would sit behind a real telephony provider (e.g. Exotel/Twilio) in Phase 2. */
 
 const PRESETS = [
-  ['Lakshmi · family', '9843012345'], ['Maadhan · elder', '9486033120'], ['Kethi · elder', '9442211066'], ['New caller', '']
+  ['Family caller', '9843012345'], ['Elder 1', '9486033120'], ['Elder 2', '9442211066'], ['New caller', '']
 ];
 const CLAIM_FIELDS = [
   ['name', 'Claimant'], ['spouse', 'Husband / wife'], ['familySize', 'Family size'], ['village', 'Village'], ['years', 'Years farmed'],
@@ -92,7 +92,7 @@ VS.route('/phone', (app, params) => {
   function emptyTranscript() {
     const tips = {
       family: ['Press the green call button.', 'Say: <i>"I want papers for my family\'s land."</i>', 'Answer each question and say <i>"yes"</i> after each read-back.', 'If speech fails twice, use the keypad.', 'At the end say <i>"yes, submit"</i> to get a claim number.'],
-      witness: ['Call from an elder\'s number (Maadhan or Kethi).', 'Say: <i>"I want to give witness for a land claim."</i>', 'Give the claim number, e.g. <i>2041</i>.', 'Answer the questions. The AI never tells you the answers.', 'The match score appears on the right.'],
+      witness: ['Call from an elder\'s number (Elder 1 or Elder 2).', 'Say: <i>"I want to give witness for a land claim."</i>', 'Give the claim number, e.g. <i>1001</i>.', 'Answer the questions. The AI never tells you the answers.', 'The match score appears on the right.'],
       callbacks: ['Officers\' actions (like fixing a field visit) make Vana Saakshi call the family.', 'Pick a ringing callback on the right and answer it.', 'Or keep this page open with the family\'s number: it rings by itself.']
     }[S.tab];
     return `<div style="margin:auto;max-width:420px;text-align:center;color:var(--muted)"><p class="serif" style="font-size:26px;color:var(--ink);margin:0 0 10px">How to try it</p><ol style="text-align:left;line-height:1.9;font-size:15px;padding-left:20px;margin:0">${tips.map(t => `<li>${t}</li>`).join('')}</ol></div>`;

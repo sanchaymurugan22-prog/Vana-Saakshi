@@ -118,7 +118,7 @@ VS.route('/home', async (app) => {
   app.innerHTML = VS.familyShell('Home', `
     <div class="home2">
       <div class="h2-head center-head">
-        ${title(`${fmt.greet()}, <em>${esc(u.name)}</em>`, `${esc(village)} · ${today}`)}
+        ${title(`${fmt.greet()}, <em>${esc(u.name)}</em>`, `${village ? esc(village) + ' · ' : ''}${today}`)}
       </div>
       <div class="ov-row">${stats}</div>
       <div class="h2-main">
@@ -285,8 +285,8 @@ VS.route('/assistant', async (app, params) => {
 
   const group = c => { const d = (Date.now() - new Date(c.at).getTime()) / 864e5; return d < 1 && new Date(c.at).toDateString() === new Date().toDateString() ? 'Today' : d < 2 ? 'Yesterday' : d < 7 ? 'Previous 7 days' : 'Older'; };
   const bubble = m => m.who === 'ai'
-    ? `<div class="sm ai"><span class="av">${VS.botAvatar(20)}</span><div class="tx">${esc(m.text)}${m.link ? ` <a href="${m.link}" class="bl">Open →</a>` : ''}</div></div>`
-    : `<div class="sm me"><div class="tx">${esc(m.text)}</div></div>`;
+    ? `<div class="sa-msg ai"><span class="av">${VS.botAvatar(20)}</span><div class="tx">${esc(m.text)}${m.link ? ` <a href="${m.link}" class="bl">Open →</a>` : ''}</div></div>`
+    : `<div class="sa-msg me"><div class="tx">${esc(m.text)}</div></div>`;
   const composer = (big) => `<form class="sa-comp ${big ? 'big' : ''}" id="f">
       <textarea id="q" rows="1" placeholder="${big ? 'Ask Saathi anything…' : 'Reply to Saathi…'}" aria-label="Message Saathi"></textarea>
       <div class="sa-comp-row">
@@ -374,7 +374,7 @@ VS.route('/assistant', async (app, params) => {
     persist();
     if (first) draw(); else { $('.sa-col', app).insertAdjacentHTML('beforeend', bubble(cur.msgs[cur.msgs.length - 1])); }
     const box = $('#msgs', app), col = $('.sa-col', app);
-    col.insertAdjacentHTML('beforeend', `<div class="sm ai" id="typing"><span class="av">${VS.botAvatar(20)}</span><div class="tx typing"><i></i><i></i><i></i></div></div>`);
+    col.insertAdjacentHTML('beforeend', `<div class="sa-msg ai" id="typing"><span class="av">${VS.botAvatar(20)}</span><div class="tx typing"><i></i><i></i><i></i></div></div>`);
     box.scrollTop = box.scrollHeight;
     try {
       const r = await api('POST', '/api/assist', { text });

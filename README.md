@@ -70,11 +70,11 @@ With a key, speech-to-text uses **Groq Whisper** (works for Tamil, Hindi and oth
 
 ### Demo accounts
 
-Sign-in uses a one-time code. There's no SMS gateway in the prototype, so the code is shown on screen and read aloud.
+The app starts empty: no families, claims or calls. Officer accounts are pre-made. Sign-in uses a one-time code. There's no SMS gateway in the prototype, so the code is shown on screen and read aloud.
 
 | Role | Phone |
 |---|---|
-| Family (Maadhan, has a claim) | 94860 33120 |
+| Family | Create an account with any number |
 | FRC member (Sholur) | 90000 00002 |
 | Field officer | 90000 00003 |
 | Committee officer | 90000 00004 |
@@ -121,7 +121,7 @@ lib/
   nlp.js           Built-in understanding (numbers, yes/no, intents, crops)
   groq.js          Optional Groq Whisper + Llama (falls back safely)
   store.js         JSON file database (data/db.json)
-  seed.js          Demo district: Nilgiris, 9 claims at every stage
+  seed.js          Starting data: Nilgiris officer accounts only, no claims
 server.js          Zero-dependency Node HTTP server
 lib/api.js         All API rules (shared by the server and the in-browser live demo)
 build-web.js       Packs lib/ into public/js/offline.js for static hosting

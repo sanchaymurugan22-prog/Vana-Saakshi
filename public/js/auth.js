@@ -55,7 +55,7 @@ function authFrame(step, inner) {
 }
 
 const DEMO_ACCOUNTS = [
-  ['Family · Maadhan', '9486033120'], ['FRC member', '9000000002'], ['Field officer', '9000000003'],
+  ['FRC member', '9000000002'], ['Field officer', '9000000003'],
   ['Committee officer', '9000000004'], ['Admin', '9000000001']
 ];
 

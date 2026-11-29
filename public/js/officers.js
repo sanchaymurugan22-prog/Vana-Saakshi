@@ -95,7 +95,7 @@ VS.route('/frc', async (app) => {
           <td class="mono"><b>${c.id}</b></td><td><span class="nm">${esc(c.name)}</span><span class="small muted" style="display:block">${c.familySize} people</span></td>
           <td>${c.filedVia === 'phone' ? pill('Phone call', 'forest', 'in') : pill('Filed by FRC', 'neutral', 'users')}</td>
           <td>${witnessPill(c)}</td><td>${stagePill(c)}</td>
-          <td style="text-align:right">${c.status === 'active' && c.stage === 2 ? `<button class="btn ghost sm" data-remind="${c.id}">Remind family</button>` : c.status === 'active' && c.stage === 4 ? `<button class="btn primary sm" data-gs="${c.id}">Record Gram Sabha</button>` : `<button class="btn ghost sm" data-open="${c.id}">Open</button>`}</td></tr>`).join('')}
+          <td style="text-align:right">${c.status === 'active' && c.stage === 2 ? `<button class="btn ghost sm" data-remind="${c.id}">Remind family</button>` : c.status === 'active' && c.stage === 4 ? `<button class="btn primary sm" data-gs="${c.id}">Record Gram Sabha</button>` : `<button class="btn ghost sm" data-open="${c.id}">Open</button>`}</td></tr>`).join('') || `<tr><td colspan="6" class="muted" style="padding:22px 14px">No claims yet. When a family calls the toll-free line, their claim appears here automatically.</td></tr>`}
       </tbody></table></div>
       <aside class="stack" style="flex:1 1 280px;gap:18px">
         <div class="card dark stack" style="gap:10px">
@@ -106,7 +106,7 @@ VS.route('/frc', async (app) => {
           ${ready.length ? `<button class="btn light" data-gs="${ready[0].id}">Record decision · ${ready[0].id}</button>` : ''}
         </div>
         <div class="card"><span class="label">Latest activity</span>
-          <ul class="list" style="margin-top:6px">${activity.slice(0, 6).map(a => `<li style="font-size:14px;align-items:flex-start;padding:9px 0"><span><span style="display:block">${esc(a.text)}</span><span class="small muted">${fmt.rel(a.at)}</span></span></li>`).join('')}</ul></div>
+          <ul class="list" style="margin-top:6px">${activity.slice(0, 6).map(a => `<li style="font-size:14px;align-items:flex-start;padding:9px 0"><span><span style="display:block">${esc(a.text)}</span><span class="small muted">${fmt.rel(a.at)}</span></span></li>`).join('') || '<li class="small muted" style="padding:9px 0">Nothing yet.</li>'}</ul></div>
       </aside>
     </div>`);
   $$('tr[data-id]', app).forEach(r => r.onclick = async e => { if (e.target.closest('button')) return; const { claim } = await api('GET', '/api/claims/' + r.dataset.id); claimModal(claim); });
@@ -214,7 +214,7 @@ VS.route('/field/:id', async (app, params, id) => {
           ${checkRow(st.photos.length ? 'done' : 'todo', '4. Photos of the land', `<label class="btn ghost sm" style="margin-top:6px">${icon('camera', '#1E3B2C', 15)}Add photo<input type="file" accept="image/*" capture="environment" id="ph" class="hidden"></label><div class="photos">${st.photos.map(p => `<img src="${String(p).startsWith('data:') ? p : '/uploads/' + esc(p)}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('span')))">`).join('')}</div>`)}
           ${checkRow(c.witnesses.every(w => st.checks[w.id]) ? 'done' : 'now', '5. Check witnesses in person', 'Ask the same questions face to face' + c.witnesses.map(w => `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px"><span style="flex-grow:1;font-size:14px;color:var(--ink)"><b>${esc(w.name)}</b> · phone ${w.score}/${w.total}${w.flags.length ? ' · ⚑' : ''}</span>
               <button class="btn sm ${st.checks[w.id] === 'confirmed' ? 'primary' : 'ghost'}" data-wc="${w.id}" data-v="confirmed">Confirm</button><button class="btn sm ${st.checks[w.id] === 'doubt' ? 'danger' : 'ghost'}" data-wc="${w.id}" data-v="doubt">Doubt</button></div>`).join(''))}
-          <div class="field" style="margin-top:10px"><label for="rep">Notes for the report</label><textarea class="ta" id="rep" placeholder="e.g. Stone wall on the east side matches witness Maadhan.">${esc(st.report || '')}</textarea></div>
+          <div class="field" style="margin-top:10px"><label for="rep">Notes for the report</label><textarea class="ta" id="rep" placeholder="e.g. Stone wall on the east side matches the witness.">${esc(st.report || '')}</textarea></div>
           <button class="btn accent lg" id="submit" style="margin-top:10px" ${st.points.length >= 3 && !(st.watch || st.demo) ? '' : 'disabled'}>Submit field report → FRC</button>
           <span class="small muted" style="text-align:center">The family gets an automatic call when you submit</span>
         </aside>
