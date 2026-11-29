@@ -61,7 +61,8 @@ const ICONS = {
   grid: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>',
   logout: '<path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/>',
   sms: '<path d="M4 5h16v11H8l-4 4z"/><path d="M8 10h8"/>',
-  home: '<path d="M4 11l8-7 8 7v9H4z"/><path d="M10 20v-6h4v6"/>'
+  home: '<path d="M4 11l8-7 8 7v9H4z"/><path d="M10 20v-6h4v6"/>',
+  menu: '<path d="M4 7h16M4 12h16M4 17h16"/>'
 };
 function icon(name, color = 'currentColor', size = 20, width = 1.9, fill = 'none') {
   return `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="${fill}" stroke="${color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0">${ICONS[name] || ''}</svg>`;
@@ -152,16 +153,25 @@ VS.toast = toast; VS.modal = modal;
 // ---------- shells
 VS.familyShell = (active, content, cls = '') => {
   const u = VS.state.user || {};
-  const items = [['Home', '#/home'], ['My claim', '#/claim'], ['My calls', '#/calls'], ['Ask by voice', '#/assistant'], ['Phone line', '#/phone']];
+  const items = [['home', 'Home', '#/home'], ['land', 'My claim', '#/claim'], ['in', 'My calls', '#/calls'], ['mic', 'Ask by voice', '#/assistant'], ['phone', 'Phone line', '#/phone']];
   return `<div class="screen bg-light">
   <header class="topbar"><div class="in">
+    <button class="menu-btn" data-menu aria-label="Open menu">${icon('menu', '#1E3B2C', 22, 2)}</button>
     ${brand('#/home')}
-    <nav class="nav" aria-label="Main">${items.map(([n, h]) => `<a href="${h}" class="${n === active ? 'on' : ''}">${n}</a>`).join('')}</nav>
-    <span style="display:flex;gap:12px;align-items:center">
-      <a href="tel:108" class="btn danger sm" title="Calls 108 ambulance">${icon('phone', '#fff', 15, 2.2)}Emergency 108</a>
-      <button class="avatar" title="Sign out" aria-label="Sign out ${esc(u.name)}" data-signout>${esc((u.name || '?')[0])}</button>
+    <nav class="nav" aria-label="Main">${items.map(([, n, h]) => `<a href="${h}" class="${n === active ? 'on' : ''}">${n}</a>`).join('')}</nav>
+    <span class="hdr-right">
+      <a href="tel:108" class="btn danger sm emg" title="Emergency: call 108 ambulance" aria-label="Emergency: call 108">${icon('phone', '#fff', 17, 2.2)}<span class="lbl">Emergency 108</span></a>
+      <button class="avatar hdr" title="Sign out" aria-label="Sign out ${esc(u.name)}" data-signout>${esc((u.name || '?')[0])}</button>
     </span>
   </div></header>
+  <div class="drawer-bg" data-close-menu></div>
+  <aside class="drawer" aria-label="Menu">
+    <div class="drawer-head">${brand('#/home')}<button class="menu-btn" data-close-menu aria-label="Close menu">${icon('x', '#1E3B2C', 22, 2)}</button></div>
+    <div class="drawer-user"><span class="avatar">${esc((u.name || '?')[0])}</span><span><b>${esc(u.name)}</b><span>${fmt.phone(u.phone)}</span></span></div>
+    <nav aria-label="Main">${items.map(([ic, n, h]) => `<a href="${h}" class="${n === active ? 'on' : ''}">${icon(ic, n === active ? '#FBF7EE' : '#1E3B2C', 19)}${n}</a>`).join('')}</nav>
+    <a href="tel:108" class="drawer-emg">${icon('phone', '#fff', 18, 2.2)}Emergency · call 108</a>
+    <button class="drawer-out" data-signout>${icon('logout', '#6B6250', 18)}Sign out</button>
+  </aside>
   <main class="page ${cls}">${content}</main></div>`;
 };
 
@@ -175,6 +185,8 @@ VS.officerShell = (active, content, badges = {}) => {
   const u = VS.state.user || {};
   const nav = VS.OFFICER_NAV[u.role] || VS.OFFICER_NAV.committee;
   return `<div class="shell">
+  <header class="mtop"><button class="menu-btn" data-menu aria-label="Open menu">${icon('menu', '#1E3B2C', 22, 2)}</button>${brand(VS.homeFor(u.role))}<span class="mrole">${nav.title}</span></header>
+  <div class="drawer-bg" data-close-menu></div>
   <nav class="side bg-dark" aria-label="${nav.title}">
     ${brand(VS.homeFor(u.role), true)}
     <span class="role">${nav.title.toUpperCase()}</span><span class="area">${esc(u.area)}</span>
@@ -215,6 +227,7 @@ VS.render = async () => {
     if (!u || !VS.state.token) { location.hash = '#/login'; return; }
     if (!match.roles.includes(u.role)) { location.hash = VS.homeFor(u.role); return; }
   }
+  document.body.classList.remove('menu-open');
   if (VS.cleanup) { try { VS.cleanup(); } catch (e) { /* ignore */ } VS.cleanup = null; }
   window.speechSynthesis && speechSynthesis.cancel();
   const app = $('#app');
@@ -228,5 +241,7 @@ VS.render = async () => {
 };
 
 document.addEventListener('click', e => {
-  if (e.target.closest('[data-signout]')) { e.preventDefault(); VS.signOut(); }
+  if (e.target.closest('[data-menu]')) { e.preventDefault(); document.body.classList.add('menu-open'); return; }
+  if (e.target.closest('[data-close-menu]') || e.target.closest('.drawer a, .side a')) document.body.classList.remove('menu-open');
+  if (e.target.closest('[data-signout]')) { e.preventDefault(); document.body.classList.remove('menu-open'); VS.signOut(); }
 });
