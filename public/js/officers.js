@@ -87,7 +87,9 @@ VS.route('/case/:id', async (app, params, id) => {
   const c = rec.claim, f = c.form, nb = f.neighbours || {};
   const need = Math.max(0, 2 - c.witnesses.length);
   const STATE = { done: ['Done', 'green'], current: ['Now', 'terra'], upcoming: ['Coming up', 'forest'], rejected: ['Not accepted', 'red'] };
-  const statusPill = c.status === 'titled' ? ['Title approved', 'green'] : c.status === 'rejected' ? ['Not accepted', 'red'] : !rec.sealOk ? ['Record changed', 'red'] : c.stage === 1 ? [c.frcReturn ? 'Sent back to family' : 'Needs your review', 'terra'] : c.stage === 2 && c.witnesses.some(w => !w.frc) ? ['Check witnesses', 'terra'] : c.stage === 2 ? [`Needs ${need} witness${need === 1 ? '' : 'es'}`, 'terra'] : c.stage === 4 ? ['Ready for Gram Sabha', 'terra'] : ['In progress', 'forest'];
+  const isField = u.role === 'field' && c.status === 'active' && c.stage === 3;
+  const fvSched = c.fieldVisit.status === 'scheduled';
+  const statusPill = isField ? (fvSched ? ['Visit ' + fmt.short(c.fieldVisit.date), 'terra'] : ['Needs a visit date', 'terra']) : c.status === 'titled' ? ['Title approved', 'green'] : c.status === 'rejected' ? ['Not accepted', 'red'] : !rec.sealOk ? ['Record changed', 'red'] : c.stage === 1 ? [c.frcReturn ? 'Sent back to family' : 'Needs your review', 'terra'] : c.stage === 2 && c.witnesses.some(w => !w.frc) ? ['Check witnesses', 'terra'] : c.stage === 2 ? [`Needs ${need} witness${need === 1 ? '' : 'es'}`, 'terra'] : c.stage === 4 ? ['Ready for Gram Sabha', 'terra'] : ['In progress', 'forest'];
   const isFrc = u.role === 'frc' && c.status === 'active';
   const okW = c.witnesses.filter(w => w.frc && w.frc.decision === 'accepted').length;
   const waitW = c.witnesses.filter(w => !w.frc).length;
@@ -96,6 +98,7 @@ VS.route('/case/:id', async (app, params, id) => {
     if (s.index === 1) return c.frcReturn ? `You sent it back: "${c.frcReturn.note}". When the family has corrected it, accept the claim below.` : 'Check the claim form below. If it is right, accept it: the family is called and asked to bring two witnesses. If something is wrong, send it back with what to correct.';
     if (s.index === 2 && waitW) return `${waitW} witness statement${waitW > 1 ? 's are' : ' is'} waiting for you. Compare the answers with the claim and confirm or reject each one below. When 2 are confirmed, this step is done.`;
     if (s.index === 2) return `${Math.max(0, 2 - okW)} more confirmed witness${2 - okW === 1 ? '' : 'es'} needed. Elders call ${VS.state.config.tollFree} and say "witness for ${c.id.slice(3)}". You can remind the family: they get a call.`;
+    if (s.index === 3 && isField) return fvSched ? `The visit is fixed for ${fmt.dt(c.fieldVisit.date)}. On the day, open the field visit to walk the boundary with GPS, take photos and check both witnesses in person.` : 'Pick a date and time for the visit below. The family is called straight away with the date, and the neighbours are told too.';
     if (s.index === 3) return c.fieldVisit.status === 'scheduled' ? `Field visit on ${fmt.dt(c.fieldVisit.date)} with ${c.fieldVisit.officer}. Please be there with the family.` : 'The field officer will fix a date to walk the land with the family.';
     if (s.index === 4) return 'Place this claim before the Gram Sabha and record the decision here.';
     return 'With the committee. The family is called as soon as they decide.';
@@ -148,7 +151,7 @@ VS.route('/case/:id', async (app, params, id) => {
     c.status === 'active' && c.stage === 2 && u.role === 'frc' && c.witnesses.filter(w => !(w.frc && w.frc.decision === 'rejected')).length < 2 ? `<button class="btn ghost" id="remind">${icon('out', '#1E3B2C', 16, 2)}Remind family</button>` : '',
     c.status === 'active' && c.stage === 4 && u.role === 'frc' ? `<button class="btn accent" id="gsrec">${icon('vote', '#FBF7EE', 16, 2)}Record Gram Sabha</button>` : '',
     u.role === 'committee' ? `<a class="btn ghost" href="#/review/${c.id}">${icon('shield', '#1E3B2C', 16, 2)}Review &amp; decide</a>` : '',
-    u.role === 'field' && c.stage === 3 ? `<a class="btn ghost" href="#/field/${c.id}">${icon('map', '#1E3B2C', 16, 2)}Field visit</a>` : '',
+    isField && fvSched ? `<a class="btn accent" href="#/field/${c.id}">${icon('map', '#FBF7EE', 16, 2)}Start field visit</a>` : '',
     `<button class="btn primary" id="opendoc">${icon('doc', '#FBF7EE', 16, 2)}Case record</button>`
   ].join('');
 
@@ -185,6 +188,27 @@ VS.route('/case/:id', async (app, params, id) => {
       </div>
       <div class="cp-col b">
         <section class="card cp-step" id="stepbox" aria-live="polite">${stepHtml(sel)}</section>
+        ${isField ? (() => {
+          const d0 = fvSched ? new Date(c.fieldVisit.date) : (() => { const d = new Date(Date.now() + 864e5); d.setHours(10, 0, 0, 0); return d; })();
+          const local = new Date(d0.getTime() - d0.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+          const people = [nb.north, nb.east, nb.south, nb.west].filter(x => x && !/forest|road|stream|river|footpath|estate/i.test(x));
+          return `<section class="card frc-rev fv-panel" id="visitbox" aria-label="Field visit">
+          <div class="between"><span class="label" style="color:var(--terra)">Your visit · step 4 of 8</span>${fvSched ? pill('Fixed · ' + fmt.dt(c.fieldVisit.date), 'green', 'check') : pill('Needs a date', 'terra', 'clock')}</div>
+          <h2 class="sp-t" style="font-size:28px">${fvSched ? 'Visit is fixed' : 'Fix the visit date'}</h2>
+          <div class="fv-grid">
+            <div class="fv-left">
+              <div class="field"><label for="vdt">Visit date and time</label><div class="input"><input id="vdt" type="datetime-local" value="${local}"></div></div>
+              <div class="note small">When you save, Vana Saakshi <b>calls ${esc(f.name)} automatically</b> with the date, in Tamil, and sends an SMS. No papers are needed, just the family at the land.</div>
+              <div class="frc-btns" style="justify-content:flex-start">${fvSched ? `<button class="btn ghost" id="vsave">${icon('cal', '#1E3B2C', 16, 2)}Change date &amp; call again</button><a class="btn accent" href="#/field/${c.id}">${icon('map', '#FBF7EE', 16, 2)}Start field visit</a>` : `<button class="btn accent" id="vsave">${icon('out', '#FBF7EE', 16, 2)}Fix date &amp; call the family</button>`}</div>
+            </div>
+            <ul class="frc-checks fv-who">
+              <li class="ok">${icon('users', '#1E7A46', 15, 2.2)}<span><b>${esc(f.name)}</b> · the family, at their land</span></li>
+              <li class="ok">${icon('users', '#1E7A46', 15, 2.2)}<span><b>${esc(rec.frc || 'FRC member')}</b> · ${esc(f.village)} FRC</span></li>
+              ${c.witnesses.filter(w => w.frc && w.frc.decision === 'accepted').map(w => `<li class="ok">${icon('check', '#1E7A46', 15, 2.4)}<span><b>${esc(w.name)}</b> · witness, check in person (${w.score}/${w.total})</span></li>`).join('')}
+              ${people.length ? `<li class="ok">${icon('map', '#1E7A46', 15, 2.2)}<span>Neighbours told: <b>${people.map(esc).join(', ')}</b></span></li>` : ''}
+            </ul>
+          </div>
+        </section>`; })() : ''}
         ${isFrc && c.stage === 1 ? `<section class="card frc-rev" aria-label="Your check">
           <div class="between"><span class="label" style="color:var(--terra)">Your check · step 2 of 8</span>${c.frcReturn ? pill('Sent back · ' + fmt.date(c.frcReturn.at), 'amber') : pill('Waiting for you', 'terra', 'clock')}</div>
           <h2 class="sp-t" style="font-size:28px">Is this claim right?</h2>
@@ -246,6 +270,12 @@ VS.route('/case/:id', async (app, params, id) => {
   $('#dl', app).onclick = () => { VS.downloadFile(docName + '.html', docHtml); toast('Case record downloaded.'); };
   $('#pdf', app).onclick = () => VS.printDocument(docHtml);
   const done = (msg) => { toast(msg); VS.render(); };
+  const vs = $('#vsave', app);
+  if (vs) vs.onclick = async () => {
+    const v = $('#vdt', app).value;
+    if (!v) return toast('Please pick a date and time', true);
+    try { await api('POST', `/api/claims/${c.id}/visit`, { date: new Date(v).toISOString() }); done(`Visit ${fvSched ? 'moved' : 'fixed'} for ${fmt.dt(new Date(v).toISOString())}. ${f.name} is being called now.`); } catch (e) { toast(e.message, true); }
+  };
   const ac = $('#accept', app);
   if (ac) ac.onclick = () => modal(`<h2 class="h" style="margin:0">Accept claim ${esc(c.id)}?</h2>
       <p class="small muted" style="margin:6px 0 12px">${esc(f.name)} will get a call: the claim is accepted, and two village elders should now call to give witness.</p>
@@ -363,10 +393,10 @@ VS.route('/field', async (app) => {
     <div class="tablewrap"><table class="t"><thead><tr><th>CLAIM</th><th>FAMILY</th><th>VILLAGE</th><th>WITNESSES</th><th>VISIT</th><th></th></tr></thead><tbody>
       ${todo.length ? todo.map(c => `<tr class="click" data-go="${c.id}"><td class="mono"><b>${c.id}</b></td><td><span class="nm">${esc(c.name)}</span></td><td>${esc(c.village)}</td><td>${witnessPill(c)}</td>
         <td>${c.visit.status === 'scheduled' ? pill(fmt.dt(c.visit.date), 'terra', 'cal') : pill('Needs a date', 'amber')}</td>
-        <td style="text-align:right"><a class="btn ${c.visit.status === 'scheduled' ? 'primary' : 'accent'} sm" href="#/field/${c.id}">${c.visit.status === 'scheduled' ? 'Start visit' : 'Fix date'}</a></td></tr>`).join('') : '<tr><td colspan="6" class="muted">No visits waiting. Claims appear here once two witnesses have called.</td></tr>'}
+        <td style="text-align:right"><a class="btn ${c.visit.status === 'scheduled' ? 'primary' : 'accent'} sm" href="${c.visit.status === 'scheduled' ? '#/field/' + c.id : '#/case/' + c.id}">${c.visit.status === 'scheduled' ? 'Start visit' : 'Fix date'}</a></td></tr>`).join('') : '<tr><td colspan="6" class="muted">No visits waiting. Claims appear here once two witnesses have called.</td></tr>'}
     </tbody></table></div>
     ${done.length ? `<h2 class="h">Recent reports</h2><div class="tablewrap"><table class="t"><tbody>${done.map(c => `<tr><td class="mono"><b>${c.id}</b></td><td><span class="nm">${esc(c.name)}</span></td><td>${esc(c.village)}</td><td>${c.visit.areaAcres} acres</td><td>${stagePill(c)}</td></tr>`).join('')}</tbody></table></div>` : ''}`);
-  $$('tr[data-go]', app).forEach(r => r.onclick = e => { if (!e.target.closest('a')) VS.go('#/field/' + r.dataset.go); });
+  $$('tr[data-go]', app).forEach(r => r.onclick = e => { if (!e.target.closest('a')) VS.go('#/case/' + r.dataset.go); });
 }, { roles: ['field'] });
 
 const VILLAGE_GPS = { Sholur: [11.3862, 76.6489], Kotagiri: [11.4216, 76.8613], Masinagudi: [11.5704, 76.6416] };
@@ -396,12 +426,12 @@ VS.route('/field/:id', async (app, params, id) => {
     app.innerHTML = VS.officerShell('My visits', `<a href="#/field" class="small">← All visits</a>${title(`${esc(c.id)} · <em>${esc(c.form.name)}</em>`, 'This claim is not waiting for a visit.')}<div class="card">${VS.stepper(c)}</div>`);
     return;
   }
-  if (c.fieldVisit.status !== 'scheduled') return schedule();
+  if (c.fieldVisit.status !== 'scheduled') return VS.go('#/case/' + c.id);
 
   const draw = () => {
     const acres = areaAcres(st.points);
     app.innerHTML = VS.officerShell('My visits', `
-      <a href="#/field" class="small">← All visits</a>
+      <a class="backlink" href="#/case/${c.id}">${icon('back', '#1E3B2C', 16, 2)}Claim ${esc(c.id)}</a>
       <div class="between" style="align-items:flex-end">${title(`Field visit · <em>${esc(c.id)} ${esc(c.form.name)}</em>`, `${fmt.dt(c.fieldVisit.date)} · ${esc(c.form.village)} · with the FRC member and family`)}${pill(st.watch ? 'GPS walk in progress' : st.demo ? 'Demo walk in progress' : 'Visit open', 'terra', 'clock')}</div>
       <div class="row" style="align-items:stretch">
         <section class="card" style="flex:3 1 520px;padding:0;overflow:hidden;display:flex;flex-direction:column">
