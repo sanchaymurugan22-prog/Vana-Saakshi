@@ -41,11 +41,11 @@ function boundarySVG(points, opts = {}) {
     z = 19;
     while (z > 14) {
       const a = merc(Math.max(...lats), Math.min(...lngs), z), b = merc(Math.min(...lats), Math.max(...lngs), z);
-      if (b[0] - a[0] <= W - 220 && b[1] - a[1] <= H - 170) break;
+      if (b[0] - a[0] <= W - 420 && b[1] - a[1] <= H - 300) break;
       z--;
     }
     if (pts.length < 3) z = Math.min(z, 18);
-  } else { [cLat, cLng] = opts.center || [11.3862, 76.6489]; z = 17; }
+  } else { [cLat, cLng] = opts.center || [11.4833, 76.6560]; z = 16; }
   z = Math.min(z, layer === 'sat' ? 18 : 19);
   const [cx, cy] = merc(cLat, cLng, z);
   const ox = cx - W / 2, oy = cy - H / 2;
@@ -76,7 +76,8 @@ function boundarySVG(points, opts = {}) {
     body += `<g transform="translate(${W / 2},${H / 2})"><rect x="-220" y="-22" width="440" height="44" rx="22" fill="#16301F" fill-opacity=".82"/><text y="6" text-anchor="middle" font-family="Inter, sans-serif" font-size="16" fill="#FBF7EE">Walk the edge of the field to draw the boundary</text></g>`;
   }
   const mpp = 156543.03392 * Math.cos(cLat * Math.PI / 180) / Math.pow(2, z);
-  return `<svg class="rmap" data-layer="${layer}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Map of the land boundary">${body}</svg>
+  return `<div class="map-offline" hidden>${icon('globe', '#6B6250', 18, 2)}Map needs an internet connection. The boundary is still saved.</div>
+    <svg class="rmap" data-layer="${layer}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Map of the land boundary">${body}</svg>
     <div class="map-layers" role="group" aria-label="Map type"><button type="button" data-maplayer="sat" class="${layer === 'sat' ? 'on' : ''}">Satellite</button><button type="button" data-maplayer="map" class="${layer === 'map' ? 'on' : ''}">Map</button></div>
     <div class="map-scale" data-mpp="${mpp.toFixed(4)}"><i></i><b></b></div>
     <div class="map-north" aria-hidden="true"><svg viewBox="-20 -20 40 40" width="38" height="38"><path d="M0 -13L6 4L0 0L-6 4Z" fill="#B4471F"/><text y="15" text-anchor="middle" font-family="Inter, sans-serif" font-size="9" font-weight="700" fill="#1B1A15">N</text></svg></div>
@@ -101,6 +102,11 @@ new MutationObserver(muts => {
   requestAnimationFrame(() => document.querySelectorAll('.map-scale').forEach(fitMapScale));
 }).observe(document.documentElement, { childList: true, subtree: true });
 window.addEventListener('resize', () => document.querySelectorAll('.map-scale').forEach(fitMapScale));
+// if map tiles fail to load (no internet), say so instead of showing a blank box
+document.addEventListener('error', e => {
+  if (!(e.target instanceof SVGImageElement) || !e.target.classList.contains('rt')) return;
+  const box = e.target.closest('.map'); const n = box && box.querySelector('.map-offline'); if (n) n.hidden = false;
+}, true);
 // switch satellite / street map without redrawing the walk
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-maplayer]'); if (!b) return;
@@ -486,7 +492,7 @@ VS.route('/field', async (app) => {
   $$('tr[data-go]', app).forEach(r => r.onclick = e => { if (!e.target.closest('a')) VS.go('#/case/' + r.dataset.go); });
 }, { roles: ['field'] });
 
-const VILLAGE_GPS = { Sholur: [11.3862, 76.6489], Kotagiri: [11.4216, 76.8613], Masinagudi: [11.5704, 76.6416] };
+const VILLAGE_GPS = { Sholur: [11.4833, 76.6560], Kotagiri: [11.4216, 76.8613], Masinagudi: [11.5704, 76.6416] };
 
 VS.route('/field/:id', async (app, params, id) => {
   const { claim: c } = await api('GET', '/api/claims/' + id);

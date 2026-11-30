@@ -1449,3 +1449,5 @@ button.sp-call { width: 100%; font: inherit; text-align: left; cursor: pointer; 
 .map-scale { position: absolute; left: 14px; bottom: 14px; z-index: 2; display: flex; align-items: center; gap: 8px; background: rgba(255,255,255,.88); border-radius: 8px; padding: 6px 10px; font-size: 12px; }
 .map-scale i { display: block; height: 6px; border: 2px solid #1B1A15; border-top: 0; }
 .map-north { position: absolute; right: 14px; bottom: 26px; z-index: 2; width: 40px; height: 40px; border-radius: 20px; background: rgba(255,255,255,.9); display: flex; align-items: center; justify-content: center; }
+.map-offline { position: absolute; left: 50%; top: 64px; transform: translateX(-50%); z-index: 3; display: flex; gap: 8px; align-items: center; background: var(--card); border-radius: 16px; padding: 8px 14px; font-size: 13px; color: var(--muted); box-shadow: 0 6px 16px -8px rgba(0,0,0,.4); white-space: nowrap; }
+.map-offline[hidden] { display: none; }
