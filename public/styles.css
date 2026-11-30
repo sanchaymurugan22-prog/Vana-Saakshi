@@ -1546,3 +1546,15 @@ button.sp-call { width: 100%; font: inherit; text-align: left; cursor: pointer; 
 .gs-form > section:nth-of-type(3) { grid-column: 1 / -1; }
 @media (max-width: 760px) { .gs-form { grid-template-columns: 1fr; } }
 .gs-rec .gs-submit .btn { flex: 1 1 auto; justify-content: center; }
+/* action inside a step (e.g. fix the Gram Sabha date) */
+.sp-act { display: flex; align-items: center; gap: 14px; margin-top: 16px; padding: 14px 16px; border-radius: 14px; background: var(--sand-2); border: 1px solid var(--line); }
+.sp-act-ic { width: 42px; height: 42px; border-radius: 12px; background: var(--card); display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.sp-act-t { display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; min-width: 0; }
+.sp-act-t b { font-size: 15px; }
+.sp-act-t span { font-size: 13px; color: var(--label); line-height: 1.45; }
+.sp-act .btn { flex: none; }
+@media (max-width: 640px) {
+  .sp-act { flex-wrap: wrap; align-items: flex-start; }
+  .sp-act-t { flex: 1 1 0; }
+  .sp-act .btn { flex: 1 1 100%; justify-content: center; }
+}

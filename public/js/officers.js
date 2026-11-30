@@ -263,6 +263,9 @@ VS.route('/case/:id', async (app, params, id) => {
           <span class="sp-call-go">Read call ${icon('arrow', '#1E3B2C', 15, 2)}</span></button>`).join('')}</div>` : ''}
       ${seals.length && ['sdlc', 'dlc', 'admin'].includes(u.role) ? `<h3 class="cd-h">Sealed in this step</h3><div class="sp-seals">${seals.map(x => `<div>${icon('lock', '#1E7A46', 15, 2)}<span><b>${esc(x.name)}</b><span class="mono">Block #${x.block} · ${x.contentHash.slice(0, 10)}…${x.contentHash.slice(-6)}</span></span>${pill('Sealed', 'green', 'check')}</div>`).join('')}</div>` : ''}
       ${next && !(s.state === 'current' && ['frc', 'field'].includes(u.role)) ? `<div class="sp-next">${icon('arrow', '#B4471F', 16, 2)}<span><b>${s.state === 'current' ? 'What to do now' : 'Next'}</b>${esc(next)}</span></div>` : ''}
+      ${i === 4 && s.state === 'current' && c.status === 'active' && u.role === 'frc' ? (c.gsMeeting && c.gsMeeting.status === 'scheduled'
+        ? `<div class="sp-act"><span class="sp-act-ic">${icon('vote', '#1E3B2C', 20, 2)}</span><span class="sp-act-t"><b>Gram Sabha on ${esc(fmt.dt(c.gsMeeting.date))}</b><span>${esc(c.gsMeeting.place)} · secretary ${esc(c.gsMeeting.secretary)} · quorum ${Math.ceil(c.gsMeeting.adults / 2)} of ${c.gsMeeting.adults}</span></span><a class="btn primary" href="#/gramsabha/${c.gsMeeting.id}">${icon('vote', '#FBF7EE', 16, 2)}Open Gram Sabha</a></div>`
+        : `<div class="sp-act"><span class="sp-act-ic">${icon('cal', '#B4471F', 20, 2)}</span><span class="sp-act-t"><b>Gram Sabha date not fixed</b><span>Agree it with the Gram Panchayat secretary. ${esc(f.name)} and the witnesses are told straight away.</span></span><a class="btn accent" href="#/gramsabha/new?c=${c.id}">${icon('cal', '#FBF7EE', 16, 2)}Fix Gram Sabha date</a></div>`) : ''}
       <div class="sp-nav">
         ${i > 0 ? `<button class="btn ghost sm" data-go="${i - 1}">${icon('back', '#1E3B2C', 14, 2)}${esc(rec.steps[i - 1].name)}</button>` : '<span></span>'}
         ${i < 7 ? `<button class="btn ghost sm" data-go="${i + 1}">${esc(rec.steps[i + 1].name)}${icon('arrow', '#1E3B2C', 14, 2)}</button>` : ''}
@@ -288,7 +291,6 @@ VS.route('/case/:id', async (app, params, id) => {
 
   const acts = [
     c.status === 'active' && c.stage === 2 && u.role === 'frc' && c.witnesses.filter(w => !(w.frc && w.frc.decision === 'rejected')).length < 2 ? `<button class="btn ghost" id="remind">${icon('out', '#1E3B2C', 16, 2)}Remind family</button>` : '',
-    c.status === 'active' && c.stage === 4 && u.role === 'frc' ? (c.gsMeeting && c.gsMeeting.status === 'scheduled' ? `<a class="btn accent" href="#/gramsabha/${c.gsMeeting.id}">${icon('vote', '#FBF7EE', 16, 2)}Open Gram Sabha</a>` : `<a class="btn accent" href="#/gramsabha/new?c=${c.id}">${icon('cal', '#FBF7EE', 16, 2)}Fix Gram Sabha date</a>`) : '',
     c.gramSabha && c.gramSabha.meetingId && u.role !== 'field' ? `<a class="btn ghost" href="#/gramsabha/${c.gramSabha.meetingId}">${icon('vote', '#1E3B2C', 16, 2)}Gram Sabha record</a>` : '',
     ['sdlc', 'dlc'].includes(u.role) ? `<a class="btn ghost" href="#/review/${c.id}">${icon('shield', '#1E3B2C', 16, 2)}Review &amp; decide</a>` : '',
     isField && fvSched ? `<a class="btn accent" href="#/field/${c.id}">${icon('map', '#FBF7EE', 16, 2)}Start field visit</a>` : '',
