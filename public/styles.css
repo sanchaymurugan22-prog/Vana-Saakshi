@@ -1542,5 +1542,7 @@ button.sp-call { width: 100%; font: inherit; text-align: left; cursor: pointer; 
   .gs-submit .btn { width: 100%; justify-content: center; }
 }
 
+.gs-form { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; }
 .gs-form > section:nth-of-type(3) { grid-column: 1 / -1; }
+@media (max-width: 760px) { .gs-form { grid-template-columns: 1fr; } }
 .gs-rec .gs-submit .btn { flex: 1 1 auto; justify-content: center; }

@@ -890,7 +890,7 @@ VS.route('/gramsabha/new', async (app, params) => {
         <div class="gs-tell" id="gtell"></div>
       </section>
       <div id="gerr" class="error hidden"></div>
-      <div class="gs-submit"><a class="btn ghost" href="#/gramsabha">Cancel</a><button class="btn accent lg">${icon('phone', '#FBF7EE', 16, 2)}Fix date &amp; tell everyone</button></div>
+      <div class="gs-submit"><a class="btn ghost lg" href="#/gramsabha">Cancel</a><button class="btn accent lg">${icon('phone', '#FBF7EE', 16, 2)}Fix date &amp; tell everyone</button></div>
     </form>` : `<section class="card"><p style="margin:0">No claims are ready for the Gram Sabha yet. Claims come here after the field visit.</p></section>`}`);
   const form = $('#gsf', app); if (!form) return;
   const picked = () => $$('.gs-pick input:checked', app).map(x => x.value);
