@@ -20,7 +20,7 @@ function claimPill(c) {
   if (c.status === 'rejected') return pill(c.appeal ? 'Appeal sent' : 'Not accepted', c.appeal ? 'amber' : 'red');
   if (c.stage === 2) { const n = Math.max(0, 2 - c.witnesses.length); return pill(`Needs ${n} witness${n === 1 ? '' : 'es'}`, 'amber', 'users'); }
   if (c.stage === 3) return c.fieldVisit.status === 'scheduled' ? pill('Visit ' + fmt.short(c.fieldVisit.date), 'terra', 'cal') : pill('Visit date soon', 'neutral', 'cal');
-  if (c.stage === 4) return pill('Gram Sabha next', 'forest', 'vote');
+  if (c.stage === 4) return c.gsMeeting && c.gsMeeting.status === 'scheduled' ? pill('Gram Sabha ' + fmt.short(c.gsMeeting.date), 'terra', 'vote') : pill('Gram Sabha next', 'forest', 'vote');
   return pill('Day ' + c.days, 'neutral', 'clock');
 }
 const URGENCY = c => c.status === 'rejected' && !c.appeal ? 0 : c.status !== 'active' ? 9 : c.stage === 2 ? 1 : c.stage === 3 && c.fieldVisit.status === 'scheduled' ? 2 : 3 + (8 - c.stage) / 10;
@@ -45,7 +45,9 @@ function nextUp(claims) {
       facts: [['users', 'Who', 'Your FRC member'], ['clock', 'Usually', 'Within a week'], ['phone', 'Then', 'We call you']] });
     else if (c.status === 'active' && c.stage === 2 && c.witnesses.filter(w => !(w.frc && w.frc.decision === 'rejected')).length < 2) items.push({ p: 2, k: 'Action needed', big: `${2 - c.witnesses.length} more witness${2 - c.witnesses.length === 1 ? '' : 'es'}`, d: `Ask village elders to call and give witness for ${c.id}.`, id: c.id,
       facts: [['users', 'Who', 'Elders of ' + c.form.village], ['phone', 'Call', VS.state.config.tollFree], ['mic', 'They say', '"Witness for ' + c.id.slice(3) + '"']] });
-    else if (c.status === 'active' && c.stage === 4) items.push({ p: 3, k: 'Next up', big: 'Gram Sabha vote', d: `${c.id} will be placed before the next village meeting.`, id: c.id,
+    else if (c.status === 'active' && c.stage === 4 && c.gsMeeting && c.gsMeeting.status === 'scheduled') items.push({ p: 2, k: 'Be there', big: 'Gram Sabha ' + fmt.short(c.gsMeeting.date), d: `${c.id} will be read out and the village will vote. Come with your family and ask your neighbours to come.`, id: c.id,
+      facts: [['cal', 'When', fmt.dt(c.gsMeeting.date)], ['map', 'Where', c.gsMeeting.place], ['users', 'Needs', `${Math.ceil(c.gsMeeting.adults / 2)} of ${c.gsMeeting.adults} adults`]] });
+    else if (c.status === 'active' && c.stage === 4) items.push({ p: 3, k: 'Next up', big: 'Gram Sabha vote', d: `${c.id} will be placed before the next village meeting. Your FRC member is fixing the date with the Panchayat.`, id: c.id,
       facts: [['vote', 'Where', c.form.village + ' Gram Sabha'], ['users', 'Needs', 'Half the village present'], ['phone', 'Date', 'We will call you']] });
     else if (c.status === 'active') items.push({ p: 4, k: 'Waiting', big: `${c.stageName} · day ${c.days}`, d: c.statusText, id: c.id,
       facts: [['clock', 'Waiting', c.days + ' days'], ['check', 'Usually', 'Within 30 days'], ['phone', 'Update', 'We will call you']] });
@@ -67,6 +69,7 @@ VS.route('/home', async (app) => {
   const needAction = claims.filter(c => claimStatus(c).group === 'action');
   const visits = claims.filter(c => c.status === 'active' && c.fieldVisit.status === 'scheduled').sort((a, b) => a.fieldVisit.date.localeCompare(b.fieldVisit.date));
   const nextVisit = visits[0];
+  const nextGs = claims.filter(c => c.status === 'active' && c.stage === 4 && c.gsMeeting && c.gsMeeting.status === 'scheduled').sort((a, b) => a.gsMeeting.date.localeCompare(b.gsMeeting.date))[0];
   const today = new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Asia/Kolkata' });
 
   const stat = (href, ic, tone, n, label, sub, accent) => `<a class="ov" href="${href}">
@@ -76,8 +79,9 @@ VS.route('/home', async (app) => {
 
   const stats = [
     stat('#/claim', 'land', 'forest', claims.length, claims.length === 1 ? 'Claim' : 'Claims', claims.length ? `${active.length} active${titled ? ' · ' + titled + ' title approved' : ''}` : 'Call to file your first'),
-    stat(needAction.length ? `#/claim?id=${needAction[0].id}` : '#/claim', 'flag', needAction.length ? 'terracotta' : 'green', needAction.length, 'Needs your action', needAction.length ? `${needAction[0].id} · ${needAction[0].status === 'rejected' ? 'appeal' : needAction[0].stage === 1 ? 'correction' : 'witness needed'}` : 'Nothing right now', needAction.length ? '#B4471F' : null),
-    stat(nextVisit ? `#/claim?id=${nextVisit.id}` : '#/claim', 'cal', 'amber', nextVisit ? fmt.short(nextVisit.fieldVisit.date) : '—', 'Next field visit', nextVisit ? `${nextVisit.id} · ${fmt.time(nextVisit.fieldVisit.date)}` : 'None scheduled'),
+    stat(needAction.length ? `#/claim?id=${needAction[0].id}` : '#/claim', 'flag', needAction.length ? 'terracotta' : 'green', needAction.length, 'Needs your action', needAction.length ? `${needAction[0].id} · ${needAction[0].status === 'rejected' ? 'appeal' : needAction[0].stage === 1 ? 'correction' : needAction[0].stage === 3 ? 'be at your land' : needAction[0].stage === 4 ? 'come to Gram Sabha' : 'witness needed'}` : 'Nothing right now', needAction.length ? '#B4471F' : null),
+    nextGs && !nextVisit ? stat(`#/claim?id=${nextGs.id}`, 'vote', 'amber', fmt.short(nextGs.gsMeeting.date), 'Gram Sabha', `${fmt.time(nextGs.gsMeeting.date)} · ${nextGs.gsMeeting.place}`)
+      : stat(nextVisit ? `#/claim?id=${nextVisit.id}` : '#/claim', 'cal', 'amber', nextVisit ? fmt.short(nextVisit.fieldVisit.date) : '—', 'Next field visit', nextVisit ? `${nextVisit.id} · ${fmt.time(nextVisit.fieldVisit.date)}` : 'None scheduled'),
     stat('#/calls', 'in', 'neutral', calls.length, 'Calls saved', calls.length ? 'Last: ' + fmt.rel(calls[0].at).replace(' · ', ', ') : 'None yet')
   ].join('');
 
@@ -197,6 +201,8 @@ function claimStatus(c) {
     return { key: 'action', group: 'action', label: `Needs ${n} witness${n === 1 ? '' : 'es'}`, tone: 'terra' };
   }
   if (c.stage === 3 && c.fieldVisit.status === 'scheduled') return { key: 'action', group: 'action', label: 'Field visit ' + fmt.short(c.fieldVisit.date), tone: 'terra' };
+  if (c.stage === 4 && c.gsMeeting && c.gsMeeting.status === 'scheduled') return { key: 'action', group: 'action', label: 'Gram Sabha ' + fmt.short(c.gsMeeting.date), tone: 'terra' };
+  if (c.stage === 4) return { key: 'progress', group: 'progress', label: 'Gram Sabha date soon', tone: 'forest' };
   return { key: 'progress', group: 'progress', label: 'In progress', tone: 'forest' };
 }
 function claimNext(c) {
@@ -207,6 +213,8 @@ function claimNext(c) {
   if (c.stage === 2) { const ok = c.witnesses.filter(w => w.frc && w.frc.decision === 'accepted').length, wait = c.witnesses.filter(w => !w.frc).length, n = Math.max(0, 2 - ok - wait); return n ? `Ask ${n} village elder${n === 1 ? '' : 's'} to call ${VS.state.config.tollFree} and give witness.` : 'Your FRC member is checking the witness statements.'; }
   if (c.stage === 3 && c.fieldVisit.status === 'scheduled') return `Be at your land on ${fmt.dt(c.fieldVisit.date)}.`;
   if (c.stage === 3) return 'Officers will fix a date to visit your land. We will call you.';
+  if (c.stage === 4 && c.gsMeeting && c.gsMeeting.status === 'scheduled') return `Come to the Gram Sabha on ${fmt.dt(c.gsMeeting.date)} at ${c.gsMeeting.place}.`;
+  if (c.stage === 4) return 'Your FRC member is fixing the Gram Sabha date. We will call you.';
   return c.statusText || 'We will call you when there is news.';
 }
 

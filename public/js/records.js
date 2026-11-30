@@ -217,10 +217,11 @@ VS.caseDocument = (rec, claim) => {
   <h2>Witness statements</h2>
   ${P.witnesses.length ? `<table class="grid2"><thead><tr><th>Witness</th><th>Relation</th><th>Answers matching</th><th>Date</th></tr></thead><tbody>${P.witnesses.map(w => `<tr><td>${e(w.name)}${w.age ? ', ' + e(w.age) : ''}</td><td>${e(w.relation || '—')}</td><td>${e(w.score)} of ${e(w.total)}</td><td>${e(d(w.at))}</td></tr>`).join('')}</tbody></table>` : '<p class="empty">No witness statements yet. Two village elders need to call 1800 425 0101.</p>'}
 
-  ${P.fieldVisit.status !== 'none' || P.gramSabha || P.decision ? `<h2>Visits and decisions</h2><table class="details"><tbody>
+  ${P.fieldVisit.status !== 'none' || P.gramSabha || P.gramSabhaMeeting || P.decision ? `<h2>Visits and decisions</h2><table class="details"><tbody>
     ${P.fieldVisit.status === 'scheduled' ? `<tr><td>Field visit</td><td>Scheduled ${e(dt(P.fieldVisit.date))} with ${e(P.fieldVisit.officer || 'field officer')}</td></tr>` : ''}
     ${P.fieldVisit.status === 'done' ? `<tr><td>Field visit</td><td>Done ${e(d(P.fieldVisit.doneAt))} by ${e(P.fieldVisit.officer || 'field officer')} · ${e(P.fieldVisit.areaAcres)} acres measured</td></tr>` : ''}
-    ${P.gramSabha ? `<tr><td>Gram Sabha</td><td>${e(P.gramSabha.decision)} · ${e(P.gramSabha.present)} present, ${e(P.gramSabha.women)} women · ${e(d(P.gramSabha.date))}</td></tr>` : ''}
+    ${P.gramSabha ? `<tr><td>Gram Sabha</td><td>${P.gramSabha.decision === 'approved' ? 'Approved' : 'Not approved'}${P.gramSabha.votesFor != null ? ` · ${e(P.gramSabha.votesFor)} for, ${e(P.gramSabha.votesAgainst)} against` : ''} · ${e(P.gramSabha.present)}${P.gramSabha.adults ? ' of ' + e(P.gramSabha.adults) : ''} present, ${e(P.gramSabha.women)} women · ${e(d(P.gramSabha.date))}${P.gramSabha.place ? ' · ' + e(P.gramSabha.place) : ''}${P.gramSabha.resolutionNo ? ' · resolution ' + e(P.gramSabha.resolutionNo) : ''}</td></tr>`
+      : P.gramSabhaMeeting && P.gramSabhaMeeting.status === 'scheduled' ? `<tr><td>Gram Sabha</td><td>Fixed for ${e(dt(P.gramSabhaMeeting.date))} · ${e(P.gramSabhaMeeting.place)}</td></tr>` : ''}
     ${P.decision ? `<tr><td>Decision</td><td>${e(P.decision.outcome || '')} by ${e(P.decision.by || '')} on ${e(d(P.decision.at))}${P.decision.reason ? ' · "' + e(P.decision.reason) + '"' : ''}</td></tr>` : ''}
   </tbody></table>` : ''}
 
@@ -263,11 +264,11 @@ VS.printDocument = (html) => {
   f.onload = () => { setTimeout(() => { try { f.contentWindow.focus(); f.contentWindow.print(); } catch (e) { toast('Open the preview and use your browser to print', true); } setTimeout(() => f.remove(), 60000); }, 400); };
   f.srcdoc = html;
 };
-VS.openDocument = (html, name) => {
+VS.openDocument = (html, name, sub = 'Sealed record · preview') => {
   const bg = document.createElement('div');
   bg.className = 'docview';
   bg.innerHTML = `<div class="docview-bar">
-      <span class="docview-t">${icon('lock', '#FBF7EE', 16, 2)}<b>${esc(name)}</b><span>Sealed record · preview</span></span>
+      <span class="docview-t">${icon('lock', '#FBF7EE', 16, 2)}<b>${esc(name)}</b><span>${esc(sub)}</span></span>
       <span class="docview-a">
         <button class="btn light sm" data-dl>${icon('download', '#1E3B2C', 15, 2)}<span>Download</span></button>
         <button class="btn ghostd sm" data-pdf>${icon('doc', '#F2EBDD', 15, 2)}<span>Save as PDF</span></button>
@@ -529,3 +530,74 @@ VS.route('/check', async (app) => {
   };
   draw();
 });
+
+// ---------- Gram Sabha notice (to read out and put on the notice board) and resolution
+VS.gsDocument = (m, kind) => {
+  const e = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const TZ = { timeZone: 'Asia/Kolkata' };
+  const day = iso => new Date(iso).toLocaleDateString('en-IN', Object.assign({ weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }, TZ));
+  const tm = iso => new Date(iso).toLocaleTimeString('en-IN', Object.assign({ hour: 'numeric', minute: '2-digit', hour12: true }, TZ));
+  const d = iso => new Date(iso).toLocaleDateString('en-IN', Object.assign({ day: 'numeric', month: 'short', year: 'numeric' }, TZ));
+  const res = kind === 'resolution';
+  const docNo = res ? m.resolutionNo : m.id;
+  const issued = new Date().toLocaleString('en-IN', Object.assign({ day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true }, TZ));
+  const r = cid => (m.results || []).find(x => x.claimId === cid);
+  const frcName = String(m.fixedBy || '').replace(/ \(FRC\)$/, '');
+  const body = res ? `
+  <h1>Gram Sabha <em>resolution</em></h1>
+  <p class="lead">${e(m.village)} Gram Sabha · claims under the Forest Rights Act, 2006</p>
+  <div class="band"><div><span>Held on</span><b>${e(d(m.date))}</b></div><div><span>Present</span><b>${e(m.attendance.present)} of ${e(m.adults)} adults</b></div><div><span>Women</span><b>${e(m.attendance.women)}</b></div><div><span>Quorum</span><b>Met</b></div></div>
+  <h2>Resolution</h2>
+  <p class="sum">The Gram Sabha of ${e(m.village)}, convened by the ${e(m.convenedBy)} and meeting at ${e(m.place)} on ${e(day(m.date))} at ${e(tm(m.date))}, with ${e(m.attendance.present)} of its ${e(m.adults)} adult members present (${e(m.attendance.women)} of them women), considered the claims below. Each claim was prepared and verified by the Forest Rights Committee, with the statements of two village elders and a field visit. The claims were read out, the claimants were heard, and the Gram Sabha resolved by simple majority as follows. Approved claims are forwarded to the Sub-Divisional Level Committee.</p>
+  <h2>Decisions</h2>
+  <table class="grid2"><thead><tr><th>Claim</th><th>Claimant</th><th>Land</th><th>Present</th><th>Vote</th><th>Decision</th></tr></thead><tbody>
+  ${m.claims.filter(c => r(c.id)).map(c => { const x = r(c.id); return `<tr><td class="mono">${e(c.id)}</td><td>${e(c.name)}</td><td>${c.areaAcres ? e(c.areaAcres) + ' acres' : '—'}</td><td>${x.claimantPresent ? 'Yes' : 'No'}</td><td>${e(x.votesFor)} for · ${e(x.votesAgainst)} against</td><td><b>${x.decision === 'approved' ? 'Approved' : 'Not approved'}</b>${x.reason ? '<br><span class="mono">' + e(x.reason) + '</span>' : ''}</td></tr>`; }).join('')}
+  </tbody></table>
+  <h2>Quorum</h2>
+  <table class="details"><tbody>
+    <tr><td>Adults present</td><td>${e(m.attendance.present)} of ${e(m.adults)} (at least ${e(Math.ceil(m.adults / 2))} needed)</td></tr>
+    <tr><td>Women present</td><td>${e(m.attendance.women)} (at least one-third of those present)</td></tr>
+    <tr><td>Claimants present</td><td>${e(m.attendance.claimantsPresent)} of ${e(m.results.length)} (at least half needed)</td></tr>
+    <tr><td>Recorded</td><td>${e(new Date(m.heldAt).toLocaleString('en-IN', Object.assign({ day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true }, TZ)))} by ${e(m.fixedBy)} · each decision sealed in the Vana Saakshi ledger</td></tr>
+  </tbody></table>`
+  : `
+  <h1>Notice of <em>Gram Sabha</em></h1>
+  <p class="lead">${e(m.village)} Gram Sabha · claims under the Forest Rights Act, 2006</p>
+  <div class="band"><div><span>Date</span><b>${e(d(m.date))}</b></div><div><span>Time</span><b>${e(tm(m.date))}</b></div><div><span>Place</span><b>${e(m.place)}</b></div><div><span>Quorum</span><b>${e(Math.ceil(m.adults / 2))} of ${e(m.adults)}</b></div></div>
+  <h2>Notice</h2>
+  <p class="sum">All adult members of the ${e(m.village)} Gram Sabha are asked to attend a meeting on <b>${e(day(m.date))}</b> at <b>${e(tm(m.date))}</b>, at <b>${e(m.place)}</b>. The meeting is convened by the ${e(m.convenedBy)}. The Forest Rights Committee will place the forest rights claims below before the village. Each claim will be read out, the family will be heard, and the Gram Sabha will vote.</p>
+  <h2>Agenda</h2>
+  <table class="grid2"><thead><tr><th>#</th><th>Claim</th><th>Claimant</th><th>Land</th><th>Witnesses</th></tr></thead><tbody>
+  ${m.claims.map((c, i) => `<tr><td>${i + 1}</td><td class="mono">${e(c.id)}</td><td>${e(c.name)}</td><td>${c.areaAcres ? e(c.areaAcres) + ' acres · ' : ''}${e((c.crops || []).join(', '))}</td><td>${e(c.witnesses.map(w => w.name).join(', '))}</td></tr>`).join('')}
+  </tbody></table>
+  <h2>Please note</h2>
+  <table class="details"><tbody>
+    <tr><td>Who should come</td><td>Every adult member. At least ${e(Math.ceil(m.adults / 2))} of the ${e(m.adults)} adults must be present, and at least one-third of those present must be women.</td></tr>
+    <tr><td>Claimants</td><td>Each claimant, or someone from the family, should come. At least half of the claimants must be present.</td></tr>
+    <tr><td>Decision</td><td>By simple majority of those present. No papers are needed.</td></tr>
+    <tr><td>Fixed</td><td>${e(d(m.createdAt))} by ${e(m.fixedBy)} with the Gram Panchayat secretary, ${e(m.secretary)}${m.moves && m.moves.length ? ` · moved from ${e(d(m.moves[m.moves.length - 1].from))}` : ''}</td></tr>
+  </tbody></table>`;
+  return `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${e(docNo)} · Gram Sabha ${res ? 'resolution' : 'notice'} · Vana Saakshi</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&display=swap">
+<style>${DOC_CSS}
+  .signs { display: grid; grid-template-columns: 1fr 1fr; gap: 30px; margin-top: 36px; }
+  .signs div { border-top: 1px solid var(--ink); padding-top: 8px; font-size: 12px; }
+  .signs b { display: block; font-size: 13px; } .signs span { color: var(--label); }
+  @media (max-width: 640px) { .signs { grid-template-columns: 1fr; } }
+</style></head>
+<body><main class="sheet"><div class="frame">
+  <div class="water">${LOGO_SVG}</div>
+  <header class="head">
+    <div class="brand">${LOGO_SVG}<div><b>Vana Saakshi<i>.</i></b><span>Forest Rights Act, 2006 · Nilgiris district</span></div></div>
+    <div class="docno"><div class="k">${res ? 'Gram Sabha resolution' : 'Gram Sabha notice'}</div><div class="v">${e(docNo)}</div><div class="s">Issued ${e(issued)}</div></div>
+  </header>
+  ${body}
+  <div class="signs">
+    <div><b>${e(frcName || 'FRC member')}</b><span>Forest Rights Committee, ${e(m.village)}</span></div>
+    <div><b>${e(m.secretary)}</b><span>Gram Panchayat secretary · secretary of the Gram Sabha</span></div>
+  </div>
+  <footer class="foot"><span>Vana Saakshi · voice-first Forest Rights claims · toll-free 1800 425 0101</span><span>${e(docNo)}</span></footer>
+</div></main></body></html>`;
+};

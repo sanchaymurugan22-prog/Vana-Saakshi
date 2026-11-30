@@ -69,7 +69,8 @@ function auth(req, roles) {
   return user;
 }
 
-const OFFICER_ROLES = ['frc', 'field', 'committee', 'admin'];
+const OFFICER_ROLES = ['frc', 'field', 'sdlc', 'dlc', 'admin'];
+const ROLE_NAME = { frc: 'FRC member', field: 'Field officer', sdlc: 'SDLC officer', dlc: 'DLC officer', admin: 'Admin' };
 
 function claimSummary(c) {
   const v = ledger.verifyClaim(store.db, c);
@@ -78,7 +79,7 @@ function claimSummary(c) {
     status: c.status, stageSince: c.stageSince, days: wf.daysSince(c.stageSince), filedVia: c.filedVia, createdAt: c.createdAt,
     witnesses: c.witnesses.map(w => ({ id: w.id, name: w.name, score: w.score, total: w.total, flags: w.flags || [], inPerson: w.inPerson, frc: w.frc || null })), frcReturn: c.frcReturn || null,
     visit: { status: c.fieldVisit.status, date: c.fieldVisit.date, areaAcres: c.fieldVisit.areaAcres },
-    sealOk: v.ok, familySize: c.form.familySize, decision: c.decision
+    sealOk: v.ok, familySize: c.form.familySize, decision: c.decision, gsMeeting: wf.publicMeeting(wf.meetingOf(c))
   };
 }
 
@@ -91,7 +92,7 @@ function claimDetail(c) {
     const own = v.entries.find(x => x.index === e.index);
     return { index: e.index, claimId: e.claimId, type: e.type, hash: e.hash, prevHash: e.prevHash, ok: own ? own.ok : true, expected: own ? own.expected : e.contentHash, found: own ? own.found : e.contentHash };
   });
-  return Object.assign({}, c, { stageName: store.STAGES[c.stage], days: wf.daysSince(c.stageSince), seal: v, chain, stages: store.STAGES, calls: db.calls.filter(x => x.claimId === c.id).map(stripCall) });
+  return Object.assign({}, c, { stageName: store.STAGES[c.stage], days: wf.daysSince(c.stageSince), seal: v, chain, stages: store.STAGES, gsMeeting: wf.publicMeeting(wf.meetingOf(c)), calls: db.calls.filter(x => x.claimId === c.id).map(stripCall) });
 }
 
 function stripCall(c) { return { sealed: !!store.db.ledger.find(e => e.type === 'call' && e.ref === c.id), id: c.id, phone: c.phone, direction: c.direction, kind: c.kind, claimId: c.claimId, summary: c.summary, durationSec: c.durationSec, at: c.at, witnessName: c.witnessName, language: c.language, transcript: c.transcript }; }
@@ -231,8 +232,9 @@ route('GET', '/api/my/alerts', async (req) => {
     if (c.status === 'titled') { if (wf.daysSince(c.stageSince) <= 45) alerts.push({ icon: 'check', tone: 'green', title: 'Title approved for ' + c.id, text: 'Collect it at the next Gram Sabha', isNew: false }); continue; }
     if (c.fieldVisit.status === 'scheduled') alerts.push({ icon: 'cal', tone: 'forest', title: 'Field visit · ' + fmtShort(c.fieldVisit.date), text: 'Please be at your land for ' + c.id, isNew: true });
     if (c.witnesses.length && c.stage <= 3) alerts.push({ icon: 'users', tone: 'green', title: `${c.witnesses.length} witness statement${c.witnesses.length > 1 ? 's' : ''} for ${c.id}`, text: c.witnesses.map(w => `${w.name} ${w.score}/${w.total}`).join(' · '), isNew: c.stage <= 3 });
+    { const gm = wf.meetingOf(c); if (c.stage === 4 && c.status === 'active' && gm && gm.status === 'scheduled') alerts.push({ icon: 'vote', tone: 'terracotta', title: 'Gram Sabha · ' + fmtShort(gm.date), text: `${gm.place} · come with your family for ${c.id}`, isNew: true }); }
     if (c.status === 'rejected') alerts.push({ icon: 'flag', tone: 'red', title: c.id + ' was not accepted', text: 'You have 60 days to appeal', isNew: true });
-    if (c.gramSabha && c.gramSabha.decision === 'approved' && c.stage === 5) alerts.push({ icon: 'check', tone: 'green', title: 'Gram Sabha approved ' + c.id, text: `${c.gramSabha.present} members present`, isNew: false });
+    if (c.gramSabha && c.gramSabha.decision === 'approved' && c.stage === 5) alerts.push({ icon: 'check', tone: 'green', title: 'Gram Sabha approved ' + c.id, text: c.gramSabha.votesFor != null ? `${c.gramSabha.votesFor} for · ${c.gramSabha.votesAgainst} against · ${c.gramSabha.present} present` : `${c.gramSabha.present} members present`, isNew: false });
   }
   alerts.sort((a, b) => b.isNew - a.isNew);
   alerts.push({ icon: 'up', tone: 'terracotta', title: 'Ragi price up ₹3/kg', text: 'Gudalur market · today', isNew: false });
@@ -314,7 +316,7 @@ route('GET', '/api/claims/:id/record', async (req, url, p) => {
   if (u.role === 'frc' && !nlp.similar(c.form.village, u.area)) fail(403, 'This claim is not in your village');
   const family = store.userByPhone(c.claimantPhone);
   const frcUser = store.db.users.find(x => x.role === 'frc' && x.area === c.form.village);
-  return Object.assign(caserec.build(store.db, c), { frcUser: frcUser ? { name: frcUser.name, phone: frcUser.phone } : null, holder: { name: u.name + ' (' + ({ frc: 'FRC member', field: 'Field officer', committee: 'Committee officer', admin: 'Admin' }[u.role]) + ')', phone: u.phone }, claim: claimDetail(c), family: family ? { name: family.name, phone: family.phone, createdAt: family.createdAt, createdBy: family.createdBy || 'app' } : null });
+  return Object.assign(caserec.build(store.db, c), { frcUser: frcUser ? { name: frcUser.name, phone: frcUser.phone } : null, holder: { name: u.name + ' (' + ROLE_NAME[u.role] + ')', phone: u.phone }, claim: claimDetail(c), family: family ? { name: family.name, phone: family.phone, createdAt: family.createdAt, createdBy: family.createdBy || 'app' } : null });
 });
 
 route('GET', '/api/claims/:id', async (req, url, p) => {
@@ -380,18 +382,130 @@ route('POST', '/api/claims/:id/report', async (req, url, p) => {
   return { claim: claimDetail(c) };
 });
 
-route('POST', '/api/claims/:id/gramsabha', async (req, url, p) => {
+// ---------- Gram Sabha meetings (FRC member fixes the date with the Gram Panchayat)
+function meetingAccess(u, m) { if (u.role === 'frc' && m.village !== u.area) fail(403, 'This meeting is for another village'); }
+function readyClaims(village) {
+  return store.db.claims.filter(c => c.stage === 4 && c.status === 'active' && c.form.village === village)
+    .filter(c => { const m = wf.meetingOf(c); return !m || m.status === 'adjourned' || m.status === 'held'; });
+}
+function agendaRow(c) {
+  return { id: c.id, name: c.form.name, phone: c.claimantPhone, village: c.form.village, stage: c.stage, status: c.status, familySize: c.form.familySize,
+    areaAcres: c.fieldVisit.areaAcres, crops: c.form.crops || [], years: c.form.years, witnesses: wf.acceptedWitnesses(c).map(w => ({ name: w.name, phone: w.phone })),
+    fieldOfficer: c.fieldVisit.officer, visitDate: c.fieldVisit.date, gramSabha: c.gramSabha || null, sealOk: ledger.verifyClaim(store.db, c).ok };
+}
+function meetingNotices(m) {
+  const db = store.db, ids = new Set(m.agenda), out = [];
+  db.callbacks.filter(cb => ids.has(cb.claimId) && /Gram Sabha/.test(cb.reason || '')).forEach(cb => out.push({ kind: 'call', phone: cb.phone, claimId: cb.claimId, reason: cb.reason, at: cb.createdAt, status: cb.status }));
+  (db.sms || []).filter(s => ids.has(s.claimId) && /Gram Sabha/.test(s.reason || '')).forEach(s => out.push({ kind: 'sms', phone: s.phone, claimId: s.claimId, reason: s.reason, at: s.at, text: s.text }));
+  return out.sort((a, b) => b.at.localeCompare(a.at));
+}
+function readDate(b) {
+  const d = new Date(b.date);
+  if (!b.date || isNaN(d)) fail(400, 'Choose the date and time of the meeting');
+  if (d.getTime() <= Date.now()) fail(400, 'The meeting date must be in the future');
+  return d.toISOString();
+}
+function readPlace(b) { const p = String(b.place || '').trim(); if (p.length < 3) fail(400, 'Enter where the meeting will be held'); return p.slice(0, 120); }
+
+route('GET', '/api/gramsabhas', async (req) => {
+  const u = auth(req, ['frc', 'sdlc', 'dlc', 'admin']);
+  const list = wf.meetings().filter(m => u.role !== 'frc' || m.village === u.area).slice().sort((a, b) => b.date.localeCompare(a.date));
+  return { meetings: list.map(m => Object.assign(wf.publicMeeting(m), { claims: m.agenda.map(id => agendaRow(store.findClaim(id))) })),
+    ready: u.role === 'frc' ? readyClaims(u.area).map(agendaRow) : [] };
+});
+route('GET', '/api/gramsabhas/:id', async (req, url, p) => {
+  const u = auth(req, ['frc', 'sdlc', 'dlc', 'admin']);
+  const m = wf.meetingById(p.id) || fail(404, 'Meeting not found');
+  meetingAccess(u, m);
+  return { meeting: Object.assign(wf.publicMeeting(m), { claims: m.agenda.map(id => agendaRow(store.findClaim(id))), notices: meetingNotices(m),
+    quorumNeed: Math.ceil(m.adults / 2), canRecord: m.status === 'scheduled' && (env.demo || Date.now() >= new Date(m.date).getTime() - 6 * 3600e3) }),
+    ready: u.role === 'frc' && m.status === 'scheduled' ? readyClaims(u.area).map(agendaRow) : [] };
+});
+route('POST', '/api/gramsabhas', async (req) => {
   const u = auth(req, ['frc']);
-  const c = store.findClaim(p.id) || fail(404, 'Claim not found');
-  if (c.stage !== 4 || c.status !== 'active') fail(400, 'This claim is not waiting for the Gram Sabha');
   const b = req.body;
-  const present = Number(b.present), women = Number(b.women);
-  if (!(present > 0)) fail(400, 'Enter how many members were present');
-  if (b.decision === 'approved' && women * 3 < present) fail(400, 'Quorum not met: at least one-third of those present must be women');
-  wf.recordGramSabha(c, { decision: b.decision === 'approved' ? 'approved' : 'rejected', present, women, reason: b.reason, by: u.area + ' FRC' });
-  audit(u, 'Recorded Gram Sabha decision', c.id, b.decision);
+  if (wf.meetings().some(m => m.village === u.area && m.status === 'scheduled')) fail(400, 'A Gram Sabha is already fixed for ' + u.area + '. Move its date or add claims to it.');
+  const date = readDate(b), place = readPlace(b);
+  const adults = Math.round(Number(b.adults));
+  if (!(adults >= 2)) fail(400, 'Enter how many adults are on the Gram Sabha list');
+  const secretary = String(b.secretary || '').trim();
+  if (secretary.length < 2) fail(400, 'Enter the Gram Panchayat secretary who is convening the meeting');
+  const ready = new Set(readyClaims(u.area).map(c => c.id));
+  const agenda = (Array.isArray(b.agenda) ? b.agenda : []).filter(id => ready.has(id));
+  if (!agenda.length) fail(400, 'Choose at least one claim for the agenda');
+  const m = wf.fixGramSabha({ village: u.area, date, place, adults, secretary: secretary.slice(0, 60), agenda, by: u.name + ' (FRC)' });
+  audit(u, 'Fixed Gram Sabha', m.id, `${m.date} · ${agenda.join(', ')}`);
   store.save();
-  return { claim: claimDetail(c) };
+  return { meeting: wf.publicMeeting(m) };
+});
+route('POST', '/api/gramsabhas/:id/add', async (req, url, p) => {
+  const u = auth(req, ['frc']);
+  const m = wf.meetingById(p.id) || fail(404, 'Meeting not found');
+  meetingAccess(u, m);
+  if (m.status !== 'scheduled') fail(400, 'This meeting is already over');
+  const c = store.findClaim(req.body.claimId) || fail(404, 'Claim not found');
+  if (!readyClaims(u.area).some(x => x.id === c.id)) fail(400, 'This claim is not ready for the Gram Sabha');
+  m.agenda.push(c.id);
+  c.history.push({ stage: 4, at: new Date().toISOString(), by: u.name + ' (FRC)', note: `Added to the Gram Sabha on ${wf.speakDate(m.date)} at ${m.place}` });
+  wf.notify(c, `Vanakkam ${c.form.name}. This is Vana Saakshi. Your land claim ${wf.spellId(c.id)} has been added to the ${m.village} Gram Sabha on ${wf.speakDate(m.date)}, at ${m.place}. Please come with your family. No papers are needed.`, 'Gram Sabha fixed');
+  audit(u, 'Added claim to Gram Sabha', c.id, m.id);
+  store.save();
+  return { meeting: wf.publicMeeting(m) };
+});
+route('POST', '/api/gramsabhas/:id/move', async (req, url, p) => {
+  const u = auth(req, ['frc']);
+  const m = wf.meetingById(p.id) || fail(404, 'Meeting not found');
+  meetingAccess(u, m);
+  if (m.status !== 'scheduled') fail(400, 'This meeting is already over');
+  const date = readDate(req.body), place = readPlace(req.body);
+  wf.moveGramSabha(m, { date, place, reason: String(req.body.reason || '').slice(0, 200), by: u.name + ' (FRC)' });
+  audit(u, 'Moved Gram Sabha', m.id, m.date);
+  store.save();
+  return { meeting: wf.publicMeeting(m) };
+});
+function readAttendance(m, b) {
+  const present = Math.round(Number(b.present)), women = Math.round(Number(b.women));
+  if (!(present > 0)) fail(400, 'Enter how many adults came');
+  if (present > m.adults) fail(400, `More people present than on the Gram Sabha list (${m.adults})`);
+  if (!(women >= 0) || women > present) fail(400, 'Women present must be between 0 and the number present');
+  return { present, women };
+}
+route('POST', '/api/gramsabhas/:id/adjourn', async (req, url, p) => {
+  const u = auth(req, ['frc']);
+  const m = wf.meetingById(p.id) || fail(404, 'Meeting not found');
+  meetingAccess(u, m);
+  if (m.status !== 'scheduled') fail(400, 'This meeting is already over');
+  const { present, women } = readAttendance(m, req.body);
+  wf.adjournGramSabha(m, { present, women, by: u.name + ' (FRC)' });
+  audit(u, 'Adjourned Gram Sabha (no quorum)', m.id, `${present} present`);
+  store.save();
+  return { meeting: wf.publicMeeting(m) };
+});
+route('POST', '/api/gramsabhas/:id/held', async (req, url, p) => {
+  const u = auth(req, ['frc']);
+  const m = wf.meetingById(p.id) || fail(404, 'Meeting not found');
+  meetingAccess(u, m);
+  if (m.status !== 'scheduled') fail(400, 'This meeting is already over');
+  if (!env.demo && Date.now() < new Date(m.date).getTime() - 6 * 3600e3) fail(400, 'Record the result on the day of the meeting');
+  const { present, women } = readAttendance(m, req.body);
+  const q = wf.quorum(m, present, women);
+  if (!q.okPresent) fail(400, `Quorum not met: at least ${q.needPresent} of the ${m.adults} adults must be present. Adjourn the meeting and fix a new date.`);
+  if (!q.okWomen) fail(400, `Quorum not met: at least one-third of those present (${q.needWomen}) must be women`);
+  const rows = Array.isArray(req.body.results) ? req.body.results : [];
+  const results = m.agenda.filter(id => { const c = store.findClaim(id); return c.stage === 4 && c.status === 'active'; }).map(id => {
+    const r = rows.find(x => x.claimId === id) || fail(400, 'Enter the vote for ' + id);
+    const votesFor = Math.round(Number(r.votesFor)), votesAgainst = Math.round(Number(r.votesAgainst));
+    if (!(votesFor >= 0) || !(votesAgainst >= 0) || votesFor + votesAgainst === 0) fail(400, 'Enter the votes for and against ' + id);
+    if (votesFor + votesAgainst > present) fail(400, `More votes than people present for ${id}`);
+    if (!(votesFor > votesAgainst) && String(r.reason || '').trim().length < 3) fail(400, `${id} was not approved: enter the reason the Gram Sabha gave`);
+    return { claimId: id, claimantPresent: !!r.claimantPresent, votesFor, votesAgainst, reason: String(r.reason || '').trim().slice(0, 300) };
+  });
+  if (!results.length) fail(400, 'No claims left on this agenda');
+  if (results.filter(r => r.claimantPresent).length * 2 < results.length) fail(400, 'At least half of the claimants (or their family) must be present to decide claims');
+  wf.holdGramSabha(m, { present, women, results, by: u.name + ' (FRC)' });
+  audit(u, 'Recorded Gram Sabha resolution', m.id, results.map(r => `${r.claimId} ${r.votesFor}-${r.votesAgainst}`).join(', '));
+  store.save();
+  return { meeting: wf.publicMeeting(m) };
 });
 
 route('POST', '/api/claims/:id/remind', async (req, url, p) => {
@@ -403,21 +517,23 @@ route('POST', '/api/claims/:id/remind', async (req, url, p) => {
 });
 
 route('POST', '/api/claims/:id/decision', async (req, url, p) => {
-  const u = auth(req, ['committee']);
+  const u = auth(req, ['sdlc', 'dlc']);
   const c = store.findClaim(p.id) || fail(404, 'Claim not found');
   if (![5, 6].includes(c.stage) || c.status !== 'active') fail(400, 'This claim is not waiting for a committee decision');
+  if (u.role === 'sdlc' && c.stage !== 5) fail(403, 'This claim is with the District Level Committee now');
+  if (u.role === 'dlc' && c.stage !== 6) fail(403, 'The Sub-Divisional Level Committee must decide first');
   const b = req.body;
   if (!['approve', 'reject', 'sendback'].includes(b.outcome)) fail(400, 'Choose a decision');
   if (b.outcome !== 'approve' && !String(b.reason || '').trim()) fail(400, 'Please give a reason. The family will hear it on their callback.');
   if (b.outcome === 'approve' && !ledger.verifyClaim(store.db, c).ok) fail(409, 'Approval is locked: this record was changed after it was sealed. Restore the sealed version first.');
-  wf.committeeDecision(c, { outcome: b.outcome, reason: b.reason, by: c.stage === 5 ? 'Sub-division committee' : 'District committee' });
+  wf.committeeDecision(c, { outcome: b.outcome, reason: b.reason, by: c.stage === 5 ? 'Sub-Divisional Level Committee' : 'District Level Committee' });
   audit(u, 'Committee decision: ' + b.outcome, c.id, b.reason || '');
   store.save();
   return { claim: claimDetail(c) };
 });
 
 route('POST', '/api/claims/:id/restore', async (req, url, p) => {
-  const u = auth(req, ['committee', 'admin']);
+  const u = auth(req, ['sdlc', 'dlc', 'admin']);
   const c = store.findClaim(p.id) || fail(404, 'Claim not found');
   ledger.restore(store.db, c);
   audit(u, 'Restored sealed version', c.id);
@@ -426,7 +542,7 @@ route('POST', '/api/claims/:id/restore', async (req, url, p) => {
 });
 
 route('GET', '/api/audit', async (req) => {
-  auth(req, ['committee', 'admin']);
+  auth(req, ['sdlc', 'dlc', 'admin']);
   return { audit: (store.db.audit || []).slice(-100).reverse(), chain: ledger.verifyChain(store.db) };
 });
 
@@ -434,7 +550,7 @@ route('GET', '/api/audit', async (req) => {
 route('GET', '/api/admin/officers', async (req) => {
   auth(req, ['admin']);
   const db = store.db;
-  const officers = db.users.filter(u => ['frc', 'field', 'committee'].includes(u.role)).map(u => Object.assign(publicUser(u), { createdAt: u.createdAt, idFound: db.directory.includes(u.officerId) }));
+  const officers = db.users.filter(u => ['frc', 'field', 'sdlc', 'dlc'].includes(u.role)).map(u => Object.assign(publicUser(u), { createdAt: u.createdAt, idFound: db.directory.includes(u.officerId) }));
   const families = db.users.filter(u => u.role === 'user').length;
   return { officers, families, claims: db.claims.length };
 });
@@ -443,7 +559,7 @@ route('POST', '/api/admin/officers', async (req) => {
   const admin = auth(req, ['admin']);
   const b = req.body;
   const p = store.normPhone(b.phone);
-  if (!['frc', 'field', 'committee'].includes(b.role)) fail(400, 'Choose the officer type');
+  if (!['frc', 'field', 'sdlc', 'dlc'].includes(b.role)) fail(400, 'Choose the officer type');
   if (!b.name || !String(b.name).trim()) fail(400, 'Enter the officer\'s name');
   if (p.length !== 10) fail(400, 'Enter a 10-digit mobile number');
   if (!b.officerId || !String(b.officerId).trim()) fail(400, 'Enter the Officer ID');
@@ -461,7 +577,7 @@ route('POST', '/api/admin/officers', async (req) => {
 
 route('POST', '/api/admin/officers/:id', async (req, url, p) => {
   const admin = auth(req, ['admin']);
-  const u = store.db.users.find(x => x.id === p.id && ['frc', 'field', 'committee'].includes(x.role)) || fail(404, 'Officer not found');
+  const u = store.db.users.find(x => x.id === p.id && ['frc', 'field', 'sdlc', 'dlc'].includes(x.role)) || fail(404, 'Officer not found');
   const { action } = req.body;
   if (!['activate', 'deactivate'].includes(action)) fail(400, 'Unknown action');
   u.status = action === 'activate' ? 'active' : 'rejected';
@@ -598,6 +714,11 @@ function sealedContent(claim, type, ref) {
   if (type === 'frc-check') {
     const c = (claim.frcChecks || []).find(x => x.id === ref);
     return c ? { kind: c.kind, ref: c.ref || null, decision: c.decision, by: c.by, note: c.note, at: c.at } : null;
+  }
+  if (type === 'gram-sabha') {
+    const g = claim.gramSabha || {};
+    return { meetingId: g.meetingId, resolutionNo: g.resolutionNo, date: g.date, place: g.place, adults: g.adults, present: g.present, women: g.women,
+      votesFor: g.votesFor, votesAgainst: g.votesAgainst, claimantPresent: g.claimantPresent, decision: g.decision, reason: g.reason, recordedBy: g.recordedBy };
   }
   if (type === 'field-report') {
     const f = claim.fieldVisit || {};
@@ -1390,11 +1511,92 @@ function submitFieldReport(claim, { boundary, areaAcres, photos, report, officer
   store.save();
 }
 
-function recordGramSabha(claim, { decision, present, women, date, by, reason }) {
-  claim.gramSabha = { date: date || now(), decision, present, women, reason: reason || '' };
+// ---------- Gram Sabha meetings
+// The Gram Panchayat convenes the Gram Sabha (FRA Rules, rule 3(1)); the FRC member fixes the
+// date with the Panchayat secretary, puts the ready claims on the agenda and records the result.
+function meetings() { const db = store.db; db.gramSabhas = db.gramSabhas || []; return db.gramSabhas; }
+function meetingById(id) { return meetings().find(m => m.id === id) || null; }
+function meetingOf(claim) {
+  const m = meetings().filter(x => x.agenda.includes(claim.id)).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+  return m || null;
+}
+function quorum(m, present, women) {
+  const needPresent = Math.ceil(m.adults / 2), needWomen = Math.ceil((present || 0) / 3);
+  return { needPresent, needWomen, okPresent: present >= needPresent, okWomen: women >= needWomen && present > 0 };
+}
+function publicMeeting(m) {
+  if (!m) return null;
+  return { id: m.id, village: m.village, date: m.date, place: m.place, adults: m.adults, secretary: m.secretary, convenedBy: m.convenedBy,
+    status: m.status, agenda: m.agenda.slice(), fixedBy: m.fixedBy, createdAt: m.createdAt, heldAt: m.heldAt || null,
+    attendance: m.attendance || null, results: m.results || null, moves: (m.moves || []).slice(), resolutionNo: m.resolutionNo || null };
+}
+function smsTo(phone, claimId, reason, text) {
+  const db = store.db; db.sms = db.sms || [];
+  db.sms.push({ id: store.uid('SMS'), phone, claimId, reason, text, at: now() });
+}
+function tellAboutMeeting(m, claim, kind) {
+  const when = speakDate(m.date);
+  const lead = kind === 'moved' ? `The Gram Sabha meeting for your land claim ${spellId(claim.id)} has been moved. It will now meet on ${when}, at ${m.place}.`
+    : `The ${m.village} Gram Sabha will meet on ${when}, at ${m.place}. Your land claim ${spellId(claim.id)} is on the agenda.`;
+  notify(claim, `Vanakkam ${claim.form.name}. This is Vana Saakshi. ${lead} Your claim will be read out and the village will vote on it. Please come with your family. At least half of the village adults must come, and one third of those present must be women, so please ask your neighbours too. No papers are needed.`, kind === 'moved' ? 'Gram Sabha moved' : 'Gram Sabha fixed');
+  claim.witnesses.filter(w => !w.frc || w.frc.decision === 'accepted').forEach(w =>
+    smsTo(w.phone, claim.id, kind === 'moved' ? 'Gram Sabha moved' : 'Gram Sabha fixed', `Vana Saakshi: You gave witness for ${claim.form.name}'s land claim ${claim.id}. The ${m.village} Gram Sabha ${kind === 'moved' ? 'has moved to' : 'will discuss it on'} ${when}, at ${m.place}. Please come if you can.`));
+}
+function fixGramSabha({ village, date, place, adults, secretary, agenda, by }) {
+  const list = meetings();
+  const m = { id: `GS-${village.slice(0, 3).toUpperCase()}-${String(list.filter(x => x.village === village).length + 1).padStart(2, '0')}`,
+    village, date, place, adults, secretary, convenedBy: `${village} Gram Panchayat`, agenda: agenda.slice(), status: 'scheduled',
+    fixedBy: by, createdAt: now(), moves: [] };
+  list.push(m);
+  agenda.forEach(id => {
+    const claim = store.findClaim(id);
+    claim.history.push({ stage: 4, at: now(), by, note: `Gram Sabha fixed for ${speakDate(date)} at ${place}` });
+    tellAboutMeeting(m, claim, 'fixed');
+  });
+  store.save();
+  return m;
+}
+function moveGramSabha(m, { date, place, reason, by }) {
+  m.moves.push({ from: m.date, fromPlace: m.place, to: date, place, reason: reason || '', by, at: now() });
+  m.date = date; m.place = place;
+  m.agenda.forEach(id => {
+    const claim = store.findClaim(id);
+    claim.history.push({ stage: 4, at: now(), by, note: `Gram Sabha moved to ${speakDate(date)} at ${place}${reason ? ': ' + reason : ''}` });
+    tellAboutMeeting(m, claim, 'moved');
+  });
+  store.save();
+  return m;
+}
+function adjournGramSabha(m, { present, women, by }) {
+  m.status = 'adjourned'; m.heldAt = now(); m.attendance = { present, women };
+  m.agenda.forEach(id => {
+    const claim = store.findClaim(id);
+    claim.history.push({ stage: 4, at: now(), by, note: `Gram Sabha adjourned: not enough people came (${present} of ${m.adults})` });
+    notify(claim, `Vanakkam ${claim.form.name}. Not enough people came to the Gram Sabha today, so the village could not vote on your land claim ${spellId(claim.id)}. This is not a rejection. Your FRC member will fix a new date with the Panchayat, and I will call you.`, 'Gram Sabha adjourned');
+  });
+  store.save();
+  return m;
+}
+function holdGramSabha(m, { present, women, results, by }) {
+  m.status = 'held'; m.heldAt = now(); m.attendance = { present, women, claimantsPresent: results.filter(r => r.claimantPresent).length };
+  m.resolutionNo = `${m.id}-R`;
+  m.results = results.map(r => ({ claimId: r.claimId, claimantPresent: !!r.claimantPresent, votesFor: r.votesFor, votesAgainst: r.votesAgainst,
+    decision: r.votesFor > r.votesAgainst ? 'approved' : 'rejected', reason: r.reason || '' }));
+  m.results.forEach(r => recordGramSabha(store.findClaim(r.claimId), Object.assign({ meeting: m, present, women, by }, r)));
+  store.save();
+  return m;
+}
+
+function recordGramSabha(claim, { decision, present, women, date, by, reason, meeting, votesFor, votesAgainst, claimantPresent }) {
+  const m = meeting || {};
+  claim.gramSabha = { meetingId: m.id || null, resolutionNo: m.resolutionNo || null, date: m.date || date || now(), place: m.place || '', adults: m.adults || null,
+    secretary: m.secretary || '', present, women, votesFor: votesFor == null ? null : votesFor, votesAgainst: votesAgainst == null ? null : votesAgainst,
+    claimantPresent: claimantPresent == null ? null : !!claimantPresent, decision, reason: reason || '', recordedBy: by, recordedAt: now() };
+  ledger.seal(store.db, claim, 'gram-sabha');
+  const votes = votesFor != null ? `, ${votesFor} for and ${votesAgainst} against` : '';
   if (decision === 'approved') {
-    advance(claim, 5, by, `Gram Sabha approved · ${present} present`);
-    notify(claim, `Good news, ${claim.form.name}. The Gram Sabha approved your land claim ${spellId(claim.id)}. It now goes to the sub-divisional committee. I will call you when they decide.`, 'Gram Sabha approved');
+    advance(claim, 5, by, `Gram Sabha approved · ${present} present${votes}`);
+    notify(claim, `Good news, ${claim.form.name}. The Gram Sabha approved your land claim ${spellId(claim.id)}${votesFor != null ? `, with ${votesFor} people voting for it` : ''}. It now goes to the Sub-Divisional Level Committee. I will call you when they decide.`, 'Gram Sabha approved');
   } else {
     reject(claim, by, reason || 'Not approved by the Gram Sabha');
   }
@@ -1404,13 +1606,13 @@ function recordGramSabha(claim, { decision, present, women, date, by, reason }) 
 function committeeDecision(claim, { outcome, reason, by }) {
   if (outcome === 'approve') {
     if (claim.stage === 5) {
-      advance(claim, 6, by, 'Passed by the sub-divisional committee');
-      notify(claim, `Vanakkam ${claim.form.name}. The sub-divisional committee passed your land claim ${spellId(claim.id)}. It is now with the district committee for the final decision.`, 'Sub-division passed');
+      advance(claim, 6, by, 'Passed by the Sub-Divisional Level Committee');
+      notify(claim, `Vanakkam ${claim.form.name}. The Sub-Divisional Level Committee passed your land claim ${spellId(claim.id)}. It is now with the District Level Committee for the final decision.`, 'Sub-division passed');
     } else if (claim.stage === 6) {
-      advance(claim, 7, by, 'Approved by the district committee · title to be issued');
+      advance(claim, 7, by, 'Approved by the District Level Committee · title to be issued');
       claim.status = 'titled';
       claim.decision = { outcome: 'approved', by, at: now(), reason: '' };
-      notify(claim, `Congratulations ${claim.form.name}! The district committee approved your land claim ${spellId(claim.id)}. Your land title will be given to you at the next Gram Sabha. Your FRC member will tell you the date.`, 'Title approved');
+      notify(claim, `Congratulations ${claim.form.name}! The District Level Committee approved your land claim ${spellId(claim.id)}. Your land title will be given to you at the next Gram Sabha. Your FRC member will tell you the date.`, 'Title approved');
     }
   } else if (outcome === 'sendback') {
     advance(claim, 3, by, 'Sent back for another field visit: ' + (reason || ''));
@@ -1443,14 +1645,14 @@ function statusMessage(claim) {
     case 3: return claim.fieldVisit.status === 'scheduled'
       ? `Witnesses are done. Officers will visit your land on ${speakDate(claim.fieldVisit.date)}. Please be at your land.`
       : `Witnesses are done. Officers will fix a date to visit your land soon. I will call you with the date.`;
-    case 4: return `The field visit is done. Your claim ${id} will be placed before the next Gram Sabha meeting.`;
-    case 5: return `The Gram Sabha approved your claim. It has been with the sub-divisional committee for ${d} days.`;
-    case 6: return `Your claim is with the district committee for the final decision. It has been ${d} days. Most claims are decided within 30 days.`;
+    case 4: { const m = meetingOf(claim); return m && m.status === 'scheduled' ? `Your claim ${id} will be read at the ${m.village} Gram Sabha on ${speakDate(m.date)}, at ${m.place}. Please come with your family.` : `The field visit is done. Your claim ${id} will be placed before the next Gram Sabha meeting. Your FRC member is fixing the date with the Panchayat.`; }
+    case 5: return `The Gram Sabha approved your claim. It has been with the Sub-Divisional Level Committee for ${d} days.`;
+    case 6: return `Your claim is with the District Level Committee for the final decision. It has been ${d} days. Most claims are decided within 30 days.`;
     default: return `Your claim ${id} is being processed.`;
   }
 }
 
-module.exports = { createClaim, addWitness, frcReview, reviewWitness, acceptedWitnesses, pendingWitnesses, scoreWitness, scheduleVisit, submitFieldReport, recordGramSabha, committeeDecision, statusMessage, notify, ensureUser, speakDate, spellId, daysSince, KNOWN_VILLAGES };
+module.exports = { meetings, meetingById, meetingOf, publicMeeting, quorum, fixGramSabha, moveGramSabha, adjournGramSabha, holdGramSabha, speakDate, createClaim, addWitness, frcReview, reviewWitness, acceptedWitnesses, pendingWitnesses, scoreWitness, scheduleVisit, submitFieldReport, recordGramSabha, committeeDecision, statusMessage, notify, ensureUser, spellId, daysSince, KNOWN_VILLAGES };
 
 },
 "./nlp": function (module, exports, require) {
@@ -1616,7 +1818,7 @@ module.exports = { areaAcres, samplePlot };
 // build(): the clean system plus the story so far, which tools/story.js creates by
 // running real calls through the voice engine (see lib/story-data.js).
 // Run `npm run reset` to start again from the story.
-const SEED_VERSION = 8;
+const SEED_VERSION = 9;
 
 function build() {
   let story = null;
@@ -1648,7 +1850,8 @@ function buildClean() {
     officer('A. Prakash', '9000000001', 'admin', 'TN-DLC-0102', 'Nilgiris district'),
     officer('Ramesh', '9000000002', 'frc', 'FRC-SHL-02', 'Sholur'),
     officer('K. Suresh', '9000000003', 'field', 'TN-FD-2291', 'Gudalur forest range'),
-    officer('R. Devi', '9000000004', 'committee', 'TN-RV-0457', 'District committee, Nilgiris'),
+    officer('R. Devi', '9000000004', 'dlc', 'TN-RV-0457', 'District Level Committee, Nilgiris'),
+    officer('S. Karthik', '9000000007', 'sdlc', 'TN-RV-0611', 'Udhagamandalam sub-division'),
     officer('Bellie', '9000000005', 'frc', 'FRC-KTG-03', 'Kotagiri'),
     officer('M. Lakshmanan', '9000000006', 'frc', 'FRC-MSG-01', 'Masinagudi')
   );
@@ -1756,7 +1959,7 @@ function build(call, ctx = {}) {
         `The ${claim.form.village} Forest Rights Committee will see each witness statement as it comes in.`,
         `Vana Saakshi will call ${fmtPhone(claim.claimantPhone)} as soon as there is news.`];
     } else if (claim.stage === 3) r.next = ['Officers will fix a date to visit the land.', `Vana Saakshi will call ${fmtPhone(claim.claimantPhone)} with the date.`];
-    else r.next = [`The claim is with the ${['', '', '', '', 'Gram Sabha', 'sub-divisional committee', 'district committee', ''][claim.stage] || 'officers'}.`, `Vana Saakshi will call ${fmtPhone(claim.claimantPhone)} when they decide.`];
+    else r.next = [`The claim is with the ${['', '', '', '', 'Gram Sabha', 'Sub-Divisional Level Committee', 'District Level Committee', ''][claim.stage] || 'officers'}.`, `Vana Saakshi will call ${fmtPhone(claim.claimantPhone)} when they decide.`];
   }
   return r;
 }
@@ -1771,6 +1974,7 @@ module.exports = { build, readBacks, LANGS };
 // new version and a new fingerprint, so any copy can be checked against the ledger.
 
 const store = require('./store');
+const meetingOf = (db, claim) => (db.gramSabhas || []).filter(m => m.agenda.includes(claim.id)).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] || null;
 const ledger = require('./ledger');
 
 const STAGES = ['Filed', 'FRC', 'Witnesses', 'Field visit', 'Gram Sabha', 'Sub-division', 'District', 'Title'];
@@ -1814,14 +2018,14 @@ function callsOf(db, claim) {
   });
 }
 
-const SEAL_NAMES = { form: 'Claim form', witness: 'Witness statement', 'field-report': 'Field report', 'frc-check': 'FRC decision' };
+const SEAL_NAMES = { form: 'Claim form', witness: 'Witness statement', 'field-report': 'Field report', 'frc-check': 'FRC decision', 'gram-sabha': 'Gram Sabha resolution' };
 function sealsOf(db, claim) {
   return db.ledger.filter(e => e.claimId === claim.id).map(e => {
     const w = e.type === 'witness' ? claim.witnesses.find(x => x.id === e.ref) : null;
     const fc = e.type === 'frc-check' ? (claim.frcChecks || []).find(x => x.id === e.ref) : null;
     const name = fc ? (fc.kind === 'claim' ? (fc.decision === 'accepted' ? 'FRC accepted the claim' : 'FRC asked for a correction') : `FRC ${fc.decision === 'accepted' ? 'confirmed' : 'rejected'} witness · ${fc.witness}`) : SEAL_NAMES[e.type] + (w ? ' · ' + w.name : '');
     return { block: e.index, type: e.type, name, at: e.at, contentHash: e.contentHash, hash: e.hash,
-      stage: e.type === 'form' ? 0 : e.type === 'witness' ? 2 : fc ? (fc.kind === 'claim' ? 1 : 2) : 3 };
+      stage: e.type === 'form' ? 0 : e.type === 'witness' ? 2 : fc ? (fc.kind === 'claim' ? 1 : 2) : e.type === 'gram-sabha' ? 4 : 3 };
   });
 }
 
@@ -1887,17 +2091,28 @@ function steps(db, claim, calls, seals) {
       else if (fv.status === 'scheduled') { s.summary = `Officers will visit the land on ${fmtWhen(fv.date)} with ${fv.officer || 'the field officer'} and the FRC.`; s.next = 'Be at your land. No papers are needed, just show the edges of your field.'; }
       else s.summary = st === 'upcoming' ? 'Once the witnesses have called, officers fix a date to walk the land with the family.' : 'Officers will fix a date to visit the land. Vana Saakshi will call with the date.';
     } else if (i === 4) {
-      if (gs) { s.summary = `The ${f.village} Gram Sabha ${gs.decision === 'approved' ? 'approved' : 'did not approve'} the claim with ${gs.present} people present, ${gs.women} of them women.`; if (gs.reason) s.points = ['Reason: ' + gs.reason]; }
-      else s.summary = st === 'upcoming' ? 'The village meeting will vote on the claim. At least half the adults must be present, and a third of them women.' : 'The claim is on the agenda for the next Gram Sabha.';
+      const mtg = meetingOf(db, claim);
+      if (gs) {
+        s.at = gs.date; s.by = `${f.village} Gram Sabha`;
+        s.summary = `The ${f.village} Gram Sabha met on ${fmtWhen(gs.date)}${gs.place ? ' at ' + gs.place : ''} and ${gs.decision === 'approved' ? 'approved' : 'did not approve'} the claim${gs.votesFor != null ? `, ${gs.votesFor} votes for and ${gs.votesAgainst} against` : ''}. ${gs.present}${gs.adults ? ' of ' + gs.adults : ''} adults were present, ${gs.women} of them women.`;
+        s.points = [gs.resolutionNo ? 'Resolution ' + gs.resolutionNo : null, gs.claimantPresent != null ? (gs.claimantPresent ? `${name} or the family was present` : `${name} was not present`) : null, gs.secretary ? 'Convened by the Gram Panchayat · secretary ' + gs.secretary : null, gs.reason ? 'Reason: ' + gs.reason : null].filter(Boolean);
+      } else if (mtg && mtg.status === 'scheduled') {
+        s.summary = `${frc || 'The FRC member'} fixed the Gram Sabha with the ${mtg.convenedBy} for ${fmtWhen(mtg.date)}, at ${mtg.place}. The claim will be read out and the village will vote on it.`;
+        s.points = [`Quorum: at least ${Math.ceil(mtg.adults / 2)} of the ${mtg.adults} adults, and one-third of those present must be women`, `${mtg.agenda.length} claim${mtg.agenda.length === 1 ? '' : 's'} on the agenda`, `Convened by the Gram Panchayat · secretary ${mtg.secretary}`].concat((mtg.moves || []).map(x => `Moved from ${fmtWhen(x.from)}${x.reason ? ': ' + x.reason : ''}`));
+        s.next = `Come to ${mtg.place} on ${fmtWhen(mtg.date)} with your family, and ask your neighbours to come too. No papers are needed.`;
+      } else if (mtg && mtg.status === 'adjourned') {
+        s.summary = `The Gram Sabha on ${fmtWhen(mtg.date)} was adjourned because not enough people came (${mtg.attendance.present} of ${mtg.adults}). This is not a rejection.`;
+        s.next = `${frc || 'The FRC member'} will fix a new date with the Panchayat. Vana Saakshi will call you.`;
+      } else s.summary = st === 'upcoming' ? 'The village meeting will vote on the claim. At least half the adults must be present, and a third of them women.' : `The field visit is done. ${frc || 'The FRC member'} is fixing the Gram Sabha date with the Gram Panchayat. Vana Saakshi will call you with the date and place.`;
     } else if (i === 5 || i === 6) {
-      const n = i === 5 ? 'sub-divisional committee' : 'district committee';
+      const n = i === 5 ? 'Sub-Divisional Level Committee (SDLC)' : 'District Level Committee (DLC)';
       const done = hist(i + 1)[0] || (dec && claim.stage === i ? null : null);
       if (claim.status === 'rejected' && claim.stage === i && dec) { s.summary = `The ${n} did not accept the claim on ${fmtDate(dec.at)}. Reason: "${dec.reason}".`; s.next = 'You can appeal within 60 days. Vana Saakshi drafts the appeal for you.'; }
       else if (st === 'done' && done) s.summary = `The ${n} passed the claim on ${fmtDate(done.at)}.`;
       else if (st === 'current') s.summary = `The ${n} is reviewing the claim, with the sealed form, witness statements and field report. It has been ${daysBetween(claim.stageSince, new Date().toISOString())} days.`;
       else s.summary = `The ${n} will review the sealed evidence and decide.`;
     } else if (i === 7) {
-      s.summary = claim.status === 'titled' ? `The district committee approved the claim. The land title (patta) will be given at the next Gram Sabha.` : 'The land title (patta) is given at the Gram Sabha after the district committee approves.';
+      s.summary = claim.status === 'titled' ? `The District Level Committee approved the claim. The land title (patta) will be given at the next Gram Sabha.` : 'The land title (patta) is given at the Gram Sabha after the District Level Committee approves.';
     }
     if (!s.next && st === 'current') s.next = 'Vana Saakshi will call you as soon as this step is done.';
     return s;
@@ -1910,10 +2125,11 @@ function summary(db, claim, calls, seals) {
   const frc = frcOf(db, claim);
   const need = Math.max(0, 2 - claim.witnesses.length);
   let now;
-  if (claim.status === 'titled') now = 'The district committee has approved it, and the land title will be given at the next Gram Sabha.';
+  if (claim.status === 'titled') now = 'The District Level Committee has approved it, and the land title will be given at the next Gram Sabha.';
   else if (claim.status === 'rejected') now = `It was not accepted by the ${claim.decision ? claim.decision.by : 'committee'}${claim.decision ? ` on ${fmtDate(claim.decision.at)} ("${claim.decision.reason}")` : ''}.${claim.appeal ? ' An appeal has been sent.' : ' An appeal can be made within 60 days.'}`;
   else if (claim.stage === 1) now = claim.frcReturn ? `The FRC member sent it back for a correction: "${claim.frcReturn.note}".` : `It is now at step 2 of 8, waiting for ${frc || 'the FRC member'} to check and accept it.`;
   else if (claim.stage === 2) { const ok = claim.witnesses.filter(w => w.frc && w.frc.decision === 'accepted').length, wait = claim.witnesses.filter(w => !w.frc).length; now = `The FRC member accepted it, and it is now at step 3 of 8: ${claim.witnesses.length ? `${claim.witnesses.length} elder${claim.witnesses.length > 1 ? 's have' : ' has'} given witness, ${ok} confirmed${wait ? ' and ' + wait + ' waiting for the FRC check' : ''}.` : 'waiting for 2 village elders to give witness by phone.'}`; }
+  else if (claim.stage === 4 && meetingOf(db, claim) && meetingOf(db, claim).status === 'scheduled') { const m = meetingOf(db, claim); now = `The witnesses and the field visit are done, and it is now at step 5 of 8: the ${f.village} Gram Sabha will vote on it on ${fmtWhen(m.date)}, at ${m.place}.`; }
   else if (claim.stage === 4 && claim.fieldVisit.status === 'done') now = `The FRC member confirmed both witnesses, and ${claim.fieldVisit.officer || 'the field officer'} visited the land on ${fmtDate(claim.fieldVisit.doneAt)}, walked the boundary and measured ${claim.fieldVisit.areaAcres} acres. It is now at step 5 of 8, waiting for the ${f.village} Gram Sabha to vote.`;
   else if (claim.stage === 3) now = claim.fieldVisit.status === 'scheduled' ? `It is at step 4 of 8: officers will walk the land on ${fmtWhen(claim.fieldVisit.date)}.` : 'It is at step 4 of 8: the FRC member confirmed both witnesses, and officers are fixing a date to visit the land.';
   else now = `It is at step ${claim.stage + 1} of 8, with the ${STAGES[claim.stage].toLowerCase()}${claim.stage >= 5 ? ' committee' : ''}.`;
@@ -1938,7 +2154,7 @@ function payloadOf(db, claim) {
     witnesses: claim.witnesses.map(w => ({ name: w.name, age: w.age || null, village: w.village || null, relation: w.relation || null, score: w.score, total: w.total, at: w.at, frc: w.frc ? w.frc.decision : 'pending' })),
     frcChecks: (claim.frcChecks || []).map(x => ({ kind: x.kind, witness: x.witness || null, decision: x.decision, by: x.by, note: x.note, at: x.at })),
     fieldVisit: { status: claim.fieldVisit.status, date: claim.fieldVisit.date, officer: claim.fieldVisit.officer, areaAcres: claim.fieldVisit.areaAcres, doneAt: claim.fieldVisit.doneAt },
-    gramSabha: claim.gramSabha || null, decision: claim.decision || null,
+    gramSabha: claim.gramSabha || null, gramSabhaMeeting: (m => m ? { id: m.id, date: m.date, place: m.place, status: m.status } : null)(meetingOf(db, claim)), decision: claim.decision || null,
     seals: seals.map(s => ({ block: s.block, type: s.type, name: s.name, at: s.at, contentHash: s.contentHash, hash: s.hash })),
     calls: calls.map(c => ({ docNo: c.docNo, at: c.at, kind: c.kind, direction: c.direction, summary: c.summary, durationSec: c.durationSec, language: c.language, fingerprint: c.fingerprint }))
   };
@@ -2021,7 +2237,7 @@ module.exports = {
   "nextClaim": 1002,
   "createdAt": "2026-11-29T13:00:00.000Z",
   "district": "Nilgiris",
-  "seed": 8
+  "seed": 9
  },
  "users": [
   {
@@ -2058,9 +2274,19 @@ module.exports = {
    "id": "U-9000000004",
    "name": "R. Devi",
    "phone": "9000000004",
-   "role": "committee",
+   "role": "dlc",
    "officerId": "TN-RV-0457",
-   "area": "District committee, Nilgiris",
+   "area": "District Level Committee, Nilgiris",
+   "status": "active",
+   "createdAt": "2026-11-29T13:00:00.000Z"
+  },
+  {
+   "id": "U-9000000007",
+   "name": "S. Karthik",
+   "phone": "9000000007",
+   "role": "sdlc",
+   "officerId": "TN-RV-0611",
+   "area": "Udhagamandalam sub-division",
    "status": "active",
    "createdAt": "2026-11-29T13:00:00.000Z"
   },
@@ -2214,7 +2440,7 @@ module.exports = {
       }
      ],
      "extra": "No, nothing",
-     "id": "W-mx1zv4l2.a9kma5d",
+     "id": "W-mx1zv4l2.a9kuwqc",
      "at": "2026-11-29T15:28:52.214Z",
      "inPerson": "confirmed",
      "frc": {
@@ -2294,7 +2520,7 @@ module.exports = {
       }
      ],
      "extra": "No",
-     "id": "W-mx21479q.a9kuv2r",
+     "id": "W-mx21479q.a9kuwau",
      "at": "2026-11-29T16:03:55.214Z",
      "inPerson": "confirmed",
      "frc": {
@@ -2417,27 +2643,27 @@ module.exports = {
      "decision": "accepted",
      "by": "Ramesh",
      "note": "Form complete. Boundaries match the Sholur village map, and Maran on the north side is a known neighbour.",
-     "id": "FC-mx1x1p6oh03t",
+     "id": "FC-mx1x1p6og437",
      "at": "2026-11-29T14:10:00.000Z"
     },
     {
      "kind": "witness",
-     "ref": "W-mx1zv4l2.a9kma5d",
+     "ref": "W-mx1zv4l2.a9kuwqc",
      "witness": "Maran",
      "decision": "accepted",
      "by": "Ramesh",
      "note": "North-side neighbour for 30 years. All 6 answers match the claim.",
-     "id": "FC-mx2ojxc00908",
+     "id": "FC-mx2ojxc0i05m",
      "at": "2026-11-30T03:00:00.000Z"
     },
     {
      "kind": "witness",
-     "ref": "W-mx21479q.a9kuv2r",
+     "ref": "W-mx21479q.a9kuwau",
      "witness": "Bomman",
      "decision": "accepted",
      "by": "Ramesh",
      "note": "Knows the land well. Did not know the west side; Maran confirms it. Field officer to re-check the west side.",
-     "id": "FC-mx2op2ioj3o1",
+     "id": "FC-mx2op2ioshru",
      "at": "2026-11-30T03:04:00.000Z"
     }
    ],
@@ -2446,7 +2672,7 @@ module.exports = {
  ],
  "calls": [
   {
-   "id": "C-mx1ujog007vu",
+   "id": "C-mx1ujog0aqpr",
    "phone": "9843012345",
    "direction": "in",
    "kind": "claim",
@@ -2719,7 +2945,7 @@ module.exports = {
    "language": "ta"
   },
   {
-   "id": "C-mx1x2zhcqi4t",
+   "id": "C-mx1x2zhcqhmi",
    "phone": "9843012345",
    "direction": "out",
    "kind": "callback",
@@ -2762,7 +2988,7 @@ module.exports = {
    "language": "ta"
   },
   {
-   "id": "C-mx1zq5eo9u0a",
+   "id": "C-mx1zq5eoq6t6",
    "phone": "9486033120",
    "direction": "in",
    "kind": "witness",
@@ -2936,7 +3162,7 @@ module.exports = {
    "witnessName": "Maran"
   },
   {
-   "id": "C-mx20z5s0jv3x",
+   "id": "C-mx20z5s03vsk",
    "phone": "9442211066",
    "direction": "in",
    "kind": "witness",
@@ -3110,7 +3336,7 @@ module.exports = {
    "witnessName": "Bomman"
   },
   {
-   "id": "C-mx2oqctcsmzd",
+   "id": "C-mx2oqctcouxs",
    "phone": "9843012345",
    "direction": "out",
    "kind": "callback",
@@ -3153,7 +3379,7 @@ module.exports = {
    "language": "ta"
   },
   {
-   "id": "C-mx2pnsioa1d3",
+   "id": "C-mx2pnsio127h",
    "phone": "9843012345",
    "direction": "out",
    "kind": "callback",
@@ -3196,7 +3422,7 @@ module.exports = {
    "language": "ta"
   },
   {
-   "id": "C-mx2vg4ioljp6",
+   "id": "C-mx2vg4iot9vz",
    "phone": "9843012345",
    "direction": "out",
    "kind": "callback",
@@ -3225,7 +3451,7 @@ module.exports = {
     },
     {
      "who": "ai",
-     "text": "The field visit is done. Your claim V S 1 0 0 1 will be placed before the next Gram Sabha meeting. No papers are needed. Your FRC member can also help you. Thank you, goodbye.",
+     "text": "The field visit is done. Your claim V S 1 0 0 1 will be placed before the next Gram Sabha meeting. Your FRC member is fixing the date with the Panchayat. No papers are needed. Your FRC member can also help you. Thank you, goodbye.",
      "at": "2026-11-30T06:13:46.214Z"
     }
    ],
@@ -3236,7 +3462,7 @@ module.exports = {
  ],
  "callbacks": [
   {
-   "id": "CB-mx1x1p6oiucb",
+   "id": "CB-mx1x1p6oroi0",
    "phone": "9843012345",
    "claimId": "VS-1001",
    "message": "Vanakkam Sanchay. This is Vana Saakshi about your land claim V S 1 0 0 1. Your FRC member Ramesh checked your claim and accepted it. Next, please ask two village elders who know your land to call this same number and say: witness for claim 1 0 0 1. I will call you when they have given witness.",
@@ -3246,7 +3472,7 @@ module.exports = {
    "answeredAt": "2026-11-29T14:11:00.000Z"
   },
   {
-   "id": "CB-mx2op2iogd4o",
+   "id": "CB-mx2op2io64xd",
    "phone": "9843012345",
    "claimId": "VS-1001",
    "message": "Vanakkam Sanchay. This is Vana Saakshi about your land claim V S 1 0 0 1. Your FRC member Ramesh has confirmed the statements of Maran and Bomman. Next, officers will fix a date to visit your land. I will call you with the date.",
@@ -3256,7 +3482,7 @@ module.exports = {
    "answeredAt": "2026-11-30T03:05:00.000Z"
   },
   {
-   "id": "CB-mx2pmi802d71",
+   "id": "CB-mx2pmi80y5w2",
    "phone": "9843012345",
    "claimId": "VS-1001",
    "message": "Vanakkam Sanchay. This is Vana Saakshi about your land claim V S 1 0 0 1. The officers will visit your land on Monday, 30 November at 11 am. Please be at your land. No papers are needed, just show them the edges of your field. Your neighbour Maran is also being told.",
@@ -3266,7 +3492,7 @@ module.exports = {
    "answeredAt": "2026-11-30T03:31:00.000Z"
   },
   {
-   "id": "CB-mx2veu80vgcj",
+   "id": "CB-mx2veu80bax8",
    "phone": "9843012345",
    "claimId": "VS-1001",
    "message": "Vanakkam Sanchay. The field visit for your land claim V S 1 0 0 1 is complete. The officers measured 2.7 acres. Next, your claim goes to the Gram Sabha meeting. I will tell you the date.",
@@ -3315,12 +3541,12 @@ module.exports = {
    "index": 1,
    "claimId": null,
    "type": "call",
-   "ref": "C-mx1ujog007vu",
-   "contentHash": "f54d446466e389fbc6f6dc03cbd90d77fb41f8a1560e7fb623d0207bae932886",
+   "ref": "C-mx1ujog0aqpr",
+   "contentHash": "0de03a24341a073a889743c4a3669d3692e221d0b1e93c8f9ce2bf6f940e4f9e",
    "prevHash": "bd6a66d09bf52118f4f49fb093a038bc398ba8329db790c6fc1b12a50b462738",
    "at": "2026-11-29T13:07:28.499Z",
    "snapshot": {
-    "id": "C-mx1ujog007vu",
+    "id": "C-mx1ujog0aqpr",
     "phone": "9843012345",
     "direction": "in",
     "kind": "claim",
@@ -3645,15 +3871,15 @@ module.exports = {
      }
     ]
    },
-   "hash": "92974265a394ab7805343a74ff72052d0524dcd6f0c3e9ca38b48e6f0cac9851"
+   "hash": "9d9e8ef5addfd7d92c454404bf24a9fc5085a40283b6746ade7a2b3855cbc434"
   },
   {
    "index": 2,
    "claimId": "VS-1001",
    "type": "frc-check",
-   "ref": "FC-mx1x1p6oh03t",
+   "ref": "FC-mx1x1p6og437",
    "contentHash": "5168e16f6c57963d9d03cc85491190becc78ddc527802b82d549eea3dc7be0b3",
-   "prevHash": "92974265a394ab7805343a74ff72052d0524dcd6f0c3e9ca38b48e6f0cac9851",
+   "prevHash": "9d9e8ef5addfd7d92c454404bf24a9fc5085a40283b6746ade7a2b3855cbc434",
    "at": "2026-11-29T14:10:00.000Z",
    "snapshot": {
     "kind": "claim",
@@ -3663,18 +3889,18 @@ module.exports = {
     "note": "Form complete. Boundaries match the Sholur village map, and Maran on the north side is a known neighbour.",
     "at": "2026-11-29T14:10:00.000Z"
    },
-   "hash": "53dafce2dbaebb4eb0b5139bc57567926f4fe5cdd23ea8f6663ee714ffb388eb"
+   "hash": "482c452e4e83df88ac9519e7e896a665f87e95df71c6425c53ca96e991bccf6a"
   },
   {
    "index": 3,
    "claimId": null,
    "type": "call",
-   "ref": "C-mx1x2zhcqi4t",
-   "contentHash": "0a53f21276462cc97d4ad0ba5c5c69ce338f94bc7a608e88d1fe7f4a359d42a8",
-   "prevHash": "53dafce2dbaebb4eb0b5139bc57567926f4fe5cdd23ea8f6663ee714ffb388eb",
+   "ref": "C-mx1x2zhcqhmi",
+   "contentHash": "f3ff4d351ec029a222c67ede2a77c7ae11ac9022a3bda088fdda91534237ae0e",
+   "prevHash": "482c452e4e83df88ac9519e7e896a665f87e95df71c6425c53ca96e991bccf6a",
    "at": "2026-11-29T14:11:45.000Z",
    "snapshot": {
-    "id": "C-mx1x2zhcqi4t",
+    "id": "C-mx1x2zhcqhmi",
     "phone": "9843012345",
     "direction": "out",
     "kind": "callback",
@@ -3723,15 +3949,15 @@ module.exports = {
      }
     ]
    },
-   "hash": "36d848c027d8548dc6a78524ba3566a8fe3bca2d0e4157f488a52ab53fadc73a"
+   "hash": "f72be6539bec569d1f1f1aa91de909a146c5d9c3c1fa58f476bf13ee9f7e3b0e"
   },
   {
    "index": 4,
    "claimId": "VS-1001",
    "type": "witness",
-   "ref": "W-mx1zv4l2.a9kma5d",
+   "ref": "W-mx1zv4l2.a9kuwqc",
    "contentHash": "1015c56cf2ff5f8a4218c6ac856c68d6c531736e209bf71ca1c9d6764c66274e",
-   "prevHash": "36d848c027d8548dc6a78524ba3566a8fe3bca2d0e4157f488a52ab53fadc73a",
+   "prevHash": "f72be6539bec569d1f1f1aa91de909a146c5d9c3c1fa58f476bf13ee9f7e3b0e",
    "at": "2026-11-29T15:28:52.214Z",
    "snapshot": {
     "name": "Maran",
@@ -3779,18 +4005,18 @@ module.exports = {
     ],
     "at": "2026-11-29T15:28:52.214Z"
    },
-   "hash": "91dbfc0e9d9e2e951bbffc2b73613434e1bda9bf21895a18542df7c8ac93701d"
+   "hash": "a0bbd1854e79e150b474ba70e184e42f9b77d92aab5bc87ce1002a4105cec97a"
   },
   {
    "index": 5,
    "claimId": null,
    "type": "call",
-   "ref": "C-mx1zq5eo9u0a",
-   "contentHash": "5c8fd09fcfad33d47aeda04cc8fd4b196e71c2c208539994ca90ebc97ba59766",
-   "prevHash": "91dbfc0e9d9e2e951bbffc2b73613434e1bda9bf21895a18542df7c8ac93701d",
+   "ref": "C-mx1zq5eoq6t6",
+   "contentHash": "5b6b1a8143d95b708f8d8bbd86f365afba69513325b7b15a97eab3e766dce2f4",
+   "prevHash": "a0bbd1854e79e150b474ba70e184e42f9b77d92aab5bc87ce1002a4105cec97a",
    "at": "2026-11-29T15:29:07.071Z",
    "snapshot": {
-    "id": "C-mx1zq5eo9u0a",
+    "id": "C-mx1zq5eoq6t6",
     "phone": "9486033120",
     "direction": "in",
     "kind": "witness",
@@ -3995,15 +4221,15 @@ module.exports = {
      }
     ]
    },
-   "hash": "47e54caf4199d1c5ef074a517e22b825689055a8014c424acaa5dc6143238d94"
+   "hash": "4c9dadd617c699ef25373ea1d91448b139d38662ebfba371c9c6add06ca327a4"
   },
   {
    "index": 6,
    "claimId": "VS-1001",
    "type": "witness",
-   "ref": "W-mx21479q.a9kuv2r",
+   "ref": "W-mx21479q.a9kuwau",
    "contentHash": "cdcfae96f7e447f40adfa4cbe17e11b67bb7fdf3eb0fa142c927c4000ac76eaf",
-   "prevHash": "47e54caf4199d1c5ef074a517e22b825689055a8014c424acaa5dc6143238d94",
+   "prevHash": "4c9dadd617c699ef25373ea1d91448b139d38662ebfba371c9c6add06ca327a4",
    "at": "2026-11-29T16:03:55.214Z",
    "snapshot": {
     "name": "Bomman",
@@ -4051,18 +4277,18 @@ module.exports = {
     ],
     "at": "2026-11-29T16:03:55.214Z"
    },
-   "hash": "884114f21b947620721450925d886556f1d3a51bb63cbd426b15c1d9c782c4a4"
+   "hash": "e3c85251d4d329f9339135f8a55e40c928d58a49e143f853cce90fc02604b6f5"
   },
   {
    "index": 7,
    "claimId": null,
    "type": "call",
-   "ref": "C-mx20z5s0jv3x",
-   "contentHash": "464b0b90dee3796f59cd94b8d60ca58df7484bb3f257b6d7dee1d10c28b41611",
-   "prevHash": "884114f21b947620721450925d886556f1d3a51bb63cbd426b15c1d9c782c4a4",
+   "ref": "C-mx20z5s03vsk",
+   "contentHash": "d43fd8a9113dc05367f08b81c2d64eff3974571a1d65a4dada3f73948c6d024a",
+   "prevHash": "e3c85251d4d329f9339135f8a55e40c928d58a49e143f853cce90fc02604b6f5",
    "at": "2026-11-29T16:04:10.142Z",
    "snapshot": {
-    "id": "C-mx20z5s0jv3x",
+    "id": "C-mx20z5s03vsk",
     "phone": "9442211066",
     "direction": "in",
     "kind": "witness",
@@ -4267,54 +4493,54 @@ module.exports = {
      }
     ]
    },
-   "hash": "4a5347688d89f48c100dd25f6469c9897194cde4be3829bda90e55fe1c51116e"
+   "hash": "3a5717a6870f89c8e3eb52e58c7fa670efe84a90aec6958a8bbea4a1d60d2073"
   },
   {
    "index": 8,
    "claimId": "VS-1001",
    "type": "frc-check",
-   "ref": "FC-mx2ojxc00908",
-   "contentHash": "9abca2054b25f6b6f88409c675cfcde8413c93e49b7000fefb9ca4eab95df9c7",
-   "prevHash": "4a5347688d89f48c100dd25f6469c9897194cde4be3829bda90e55fe1c51116e",
+   "ref": "FC-mx2ojxc0i05m",
+   "contentHash": "9e192ff5cbbd54a13a34042e6ace97831a13c712479089125087db9a23274483",
+   "prevHash": "3a5717a6870f89c8e3eb52e58c7fa670efe84a90aec6958a8bbea4a1d60d2073",
    "at": "2026-11-30T03:00:00.000Z",
    "snapshot": {
     "kind": "witness",
-    "ref": "W-mx1zv4l2.a9kma5d",
+    "ref": "W-mx1zv4l2.a9kuwqc",
     "decision": "accepted",
     "by": "Ramesh",
     "note": "North-side neighbour for 30 years. All 6 answers match the claim.",
     "at": "2026-11-30T03:00:00.000Z"
    },
-   "hash": "922ead9afd326d045c33fe54fa861c9030f59295bc02d02c98bfe470663f11f0"
+   "hash": "87dc8b23f8e2588214adb59da3cb5a261577f3c6a974892b1d33596b283977fd"
   },
   {
    "index": 9,
    "claimId": "VS-1001",
    "type": "frc-check",
-   "ref": "FC-mx2op2ioj3o1",
-   "contentHash": "38133b1b9c5b226b2004b290d18986c3652e93ef1e7b41cb08533738afe73e12",
-   "prevHash": "922ead9afd326d045c33fe54fa861c9030f59295bc02d02c98bfe470663f11f0",
+   "ref": "FC-mx2op2ioshru",
+   "contentHash": "7e25e58c289f87a89e64c471b5e3596d3b9f4e34917a2e59e8266030c9bbe80c",
+   "prevHash": "87dc8b23f8e2588214adb59da3cb5a261577f3c6a974892b1d33596b283977fd",
    "at": "2026-11-30T03:04:00.000Z",
    "snapshot": {
     "kind": "witness",
-    "ref": "W-mx21479q.a9kuv2r",
+    "ref": "W-mx21479q.a9kuwau",
     "decision": "accepted",
     "by": "Ramesh",
     "note": "Knows the land well. Did not know the west side; Maran confirms it. Field officer to re-check the west side.",
     "at": "2026-11-30T03:04:00.000Z"
    },
-   "hash": "c59126987843f5f29af52bff01ca087f898a139b42e951983a6bebc89ddb13ac"
+   "hash": "f4bfa82e4abae3fae3434c3e495810a10e26918bb17c9ccac82090efda5e2a9e"
   },
   {
    "index": 10,
    "claimId": null,
    "type": "call",
-   "ref": "C-mx2oqctcsmzd",
-   "contentHash": "7fed1965c00030b01e15146bbded64da1be616c4d68b003c000a03503956e635",
-   "prevHash": "c59126987843f5f29af52bff01ca087f898a139b42e951983a6bebc89ddb13ac",
+   "ref": "C-mx2oqctcouxs",
+   "contentHash": "a6727e25ee93090ceebc7bb7ae5f61fba148ca55dbc7db310eafb9ea21961a0c",
+   "prevHash": "f4bfa82e4abae3fae3434c3e495810a10e26918bb17c9ccac82090efda5e2a9e",
    "at": "2026-11-30T03:05:54.214Z",
    "snapshot": {
-    "id": "C-mx2oqctcsmzd",
+    "id": "C-mx2oqctcouxs",
     "phone": "9843012345",
     "direction": "out",
     "kind": "callback",
@@ -4363,18 +4589,18 @@ module.exports = {
      }
     ]
    },
-   "hash": "ba86e7e7e892aaf55f69c5de4741d49bf028bb8c6092e337c06f8050b9732436"
+   "hash": "806b8f3d52b5ac110ec5268031358e9ba3ea697e6d3e6dea708858a40e974e84"
   },
   {
    "index": 11,
    "claimId": null,
    "type": "call",
-   "ref": "C-mx2pnsioa1d3",
-   "contentHash": "7b1f6c1865267deb4b98e49e9ae7fa81a3e2b37bab1e7c7e93eddc6a5cb0c28d",
-   "prevHash": "ba86e7e7e892aaf55f69c5de4741d49bf028bb8c6092e337c06f8050b9732436",
+   "ref": "C-mx2pnsio127h",
+   "contentHash": "ccff5b6af6b969c970be1f1ca72fd315f9e24cebdeafa07a7e257cce70c91ca8",
+   "prevHash": "806b8f3d52b5ac110ec5268031358e9ba3ea697e6d3e6dea708858a40e974e84",
    "at": "2026-11-30T03:31:57.000Z",
    "snapshot": {
-    "id": "C-mx2pnsioa1d3",
+    "id": "C-mx2pnsio127h",
     "phone": "9843012345",
     "direction": "out",
     "kind": "callback",
@@ -4423,7 +4649,7 @@ module.exports = {
      }
     ]
    },
-   "hash": "b2b60f28bb3b7026b98a3ba591c85da6e11b45d1b54343cc962c27171c4ee1be"
+   "hash": "f42551ec4fc8df92ba6be2a56a5147144066568a408d1c593c5ad703b7d236b2"
   },
   {
    "index": 12,
@@ -4431,7 +4657,7 @@ module.exports = {
    "type": "field-report",
    "ref": null,
    "contentHash": "7754a15bab62e5de01746a2899311cdd2f656ed51a4e8e25b5678bc5f4d761c7",
-   "prevHash": "b2b60f28bb3b7026b98a3ba591c85da6e11b45d1b54343cc962c27171c4ee1be",
+   "prevHash": "f42551ec4fc8df92ba6be2a56a5147144066568a408d1c593c5ad703b7d236b2",
    "at": "2026-11-30T06:12:00.000Z",
    "snapshot": {
     "boundary": [
@@ -4506,18 +4732,18 @@ module.exports = {
     "officer": "K. Suresh",
     "doneAt": "2026-11-30T06:12:00.000Z"
    },
-   "hash": "a6206f61efedfc2833b06a16706b2a2631627ba7036806ab822e863bc19856d0"
+   "hash": "4e36f1aca11325f4432269884b3adee88d820e02f8e37d824d4b5807e3e94def"
   },
   {
    "index": 13,
    "claimId": null,
    "type": "call",
-   "ref": "C-mx2vg4ioljp6",
-   "contentHash": "f4104e28c0902e052bdf71c6a8cd5773f09c4f30f173915150ce47c8a9e7c21c",
-   "prevHash": "a6206f61efedfc2833b06a16706b2a2631627ba7036806ab822e863bc19856d0",
+   "ref": "C-mx2vg4iot9vz",
+   "contentHash": "3ebc4e5f9b32b3b3130ca43be94a9a512f0a5aa75514056c7ca81b311be5ddbe",
+   "prevHash": "4e36f1aca11325f4432269884b3adee88d820e02f8e37d824d4b5807e3e94def",
    "at": "2026-11-30T06:13:51.214Z",
    "snapshot": {
-    "id": "C-mx2vg4ioljp6",
+    "id": "C-mx2vg4iot9vz",
     "phone": "9843012345",
     "direction": "out",
     "kind": "callback",
@@ -4554,13 +4780,13 @@ module.exports = {
      },
      {
       "who": "ai",
-      "text": "The field visit is done. Your claim V S 1 0 0 1 will be placed before the next Gram Sabha meeting. No papers are needed. Your FRC member can also help you. Thank you, goodbye.",
+      "text": "The field visit is done. Your claim V S 1 0 0 1 will be placed before the next Gram Sabha meeting. Your FRC member is fixing the date with the Panchayat. No papers are needed. Your FRC member can also help you. Thank you, goodbye.",
       "type": null,
       "at": "2026-11-30T06:13:46.214Z"
      }
     ]
    },
-   "hash": "7a4c462ef3b65a6411c65328d00a4eb8765fa1f4fc7a5df92130ff5e7ac39f7c"
+   "hash": "01b2f7f5e311e2a8e072cea419c6e53a55535e70135394ef943709b994d9a9f3"
   }
  ],
  "sessions": {},
@@ -4615,7 +4841,7 @@ module.exports = {
  ],
  "sms": [
   {
-   "id": "SMS-mx1x1p6ol1za",
+   "id": "SMS-mx1x1p6om0xb",
    "phone": "9843012345",
    "claimId": "VS-1001",
    "reason": "Claim accepted by FRC",
@@ -4623,7 +4849,7 @@ module.exports = {
    "at": "2026-11-29T14:10:00.000Z"
   },
   {
-   "id": "SMS-mx2op2ioaou5",
+   "id": "SMS-mx2op2iove7k",
    "phone": "9843012345",
    "claimId": "VS-1001",
    "reason": "Witnesses confirmed",
@@ -4631,7 +4857,7 @@ module.exports = {
    "at": "2026-11-30T03:04:00.000Z"
   },
   {
-   "id": "SMS-mx2pmi80tjfl",
+   "id": "SMS-mx2pmi80b7e9",
    "phone": "9843012345",
    "claimId": "VS-1001",
    "reason": "Field visit scheduled",
@@ -4639,14 +4865,15 @@ module.exports = {
    "at": "2026-11-30T03:30:00.000Z"
   },
   {
-   "id": "SMS-mx2veu80dsdz",
+   "id": "SMS-mx2veu800mtp",
    "phone": "9843012345",
    "claimId": "VS-1001",
    "reason": "Field report submitted",
    "text": "Vanakkam Sanchay. The field visit for your land claim VS-1001 is complete. The officers measured 2.7 acres. Next, your claim goes to the Gram Sabha meeting. I will tell you the date.",
    "at": "2026-11-30T06:12:00.000Z"
   }
- ]
+ ],
+ "gramSabhas": []
 };
 
 },

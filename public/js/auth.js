@@ -56,7 +56,7 @@ function authFrame(step, inner) {
 
 const DEMO_ACCOUNTS = [
   ['FRC member', '9000000002'], ['Field officer', '9000000003'],
-  ['Committee officer', '9000000004'], ['Admin', '9000000001']
+  ['SDLC officer', '9000000007'], ['DLC officer', '9000000004'], ['Admin', '9000000001']
 ];
 
 VS.route('/login', (app, params) => {

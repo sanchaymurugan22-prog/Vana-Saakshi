@@ -139,7 +139,7 @@ VS.signOut = (expired) => {
   location.hash = '#/login';
   if (expired) toast('Please sign in again', true);
 };
-VS.homeFor = role => ({ user: '#/home', frc: '#/frc', field: '#/field', committee: '#/committee', admin: '#/admin' }[role] || '#/login');
+VS.homeFor = role => ({ user: '#/home', frc: '#/frc', field: '#/field', sdlc: '#/committee', dlc: '#/committee', admin: '#/admin' }[role] || '#/login');
 
 // ---------- toast + modal
 function toast(msg, err) {
@@ -198,14 +198,15 @@ VS.assistantFab = () => {
 VS.botAvatar = (s = 24) => `<svg aria-hidden="true" width="${s}" height="${s}" viewBox="0 0 32 32"><path d="M16 3c6 4 7.5 9.5 5.5 14.5" fill="none" stroke="#E9B98F" stroke-width="2" stroke-linecap="round"/><rect x="5" y="10" width="22" height="17" rx="7" fill="#FBF7EE"/><circle cx="12" cy="18.5" r="2.2" fill="#1E3B2C"/><circle cx="20" cy="18.5" r="2.2" fill="#1E3B2C"/><path d="M12.5 23c2 1.3 5 1.3 7 0" fill="none" stroke="#B4471F" stroke-width="1.8" stroke-linecap="round"/><circle cx="16" cy="4" r="2" fill="#E9B98F"/></svg>`;
 
 VS.OFFICER_NAV = {
-  frc: { title: 'FRC member', items: [['list', 'Village claims', '#/frc'], ['phone', 'Phone line', '#/phone']] },
+  frc: { title: 'FRC member', items: [['list', 'Village claims', '#/frc'], ['vote', 'Gram Sabha', '#/gramsabha'], ['phone', 'Phone line', '#/phone']] },
   field: { title: 'Field officer', items: [['cal', 'My visits', '#/field'], ['phone', 'Phone line', '#/phone']] },
-  committee: { title: 'Committee officer', items: [['list', 'All claims', '#/committee'], ['lock', 'Audit log', '#/audit'], ['phone', 'Phone line', '#/phone']] },
+  sdlc: { title: 'SDLC officer', items: [['list', 'Review queue', '#/committee'], ['lock', 'Audit log', '#/audit'], ['phone', 'Phone line', '#/phone']] },
+  dlc: { title: 'DLC officer', items: [['list', 'Review queue', '#/committee'], ['lock', 'Audit log', '#/audit'], ['phone', 'Phone line', '#/phone']] },
   admin: { title: 'Admin', items: [['key', 'Officers', '#/admin'], ['lock', 'Audit log', '#/audit'], ['phone', 'Phone line', '#/phone']] }
 };
 VS.officerShell = (active, content, badges = {}) => {
   const u = VS.state.user || {};
-  const nav = VS.OFFICER_NAV[u.role] || VS.OFFICER_NAV.committee;
+  const nav = VS.OFFICER_NAV[u.role] || VS.OFFICER_NAV.dlc;
   return `<div class="shell">
   <header class="mtop"><button class="menu-btn" data-menu aria-label="Open menu">${icon('menu', '#1E3B2C', 22, 2)}</button>${brand(VS.homeFor(u.role))}<span class="mrole">${nav.title}</span></header>
   <div class="drawer-bg" data-close-menu></div>

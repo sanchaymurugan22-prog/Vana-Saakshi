@@ -9,7 +9,7 @@ const stagePill = c => {
   if (c.stage === 2 && c.witnesses.some(w => !w.frc)) return pill('Check witnesses', 'terra', 'flag');
   if (c.stage === 2) label = 'Needs witnesses';
   if (c.stage === 3) label = c.visit && c.visit.status === 'scheduled' ? 'Visit · ' + fmt.short(c.visit.date) : 'Needs visit date';
-  if (c.stage === 4) label = 'Ready for Gram Sabha';
+  if (c.stage === 4) label = c.gsMeeting && c.gsMeeting.status === 'scheduled' ? 'Gram Sabha · ' + fmt.short(c.gsMeeting.date) : 'Fix Gram Sabha';
   return pill(label, tone);
 };
 const witnessPill = c => c.stage < 2 && c.status === 'active' && !c.witnesses.length ? '<span class="small muted">After your check</span>' : c.witnesses.length
@@ -222,7 +222,7 @@ VS.route('/case/:id', async (app, params, id) => {
   const STATE = { done: ['Done', 'green'], current: ['Now', 'terra'], upcoming: ['Coming up', 'forest'], rejected: ['Not accepted', 'red'] };
   const isField = u.role === 'field' && c.status === 'active' && c.stage === 3;
   const fvSched = c.fieldVisit.status === 'scheduled';
-  const statusPill = isField ? (fvSched ? ['Visit ' + fmt.short(c.fieldVisit.date), 'terra'] : ['Needs a visit date', 'terra']) : c.status === 'titled' ? ['Title approved', 'green'] : c.status === 'rejected' ? ['Not accepted', 'red'] : !rec.sealOk ? ['Record changed', 'red'] : c.stage === 1 ? [c.frcReturn ? 'Sent back to family' : 'Needs your review', 'terra'] : c.stage === 2 && c.witnesses.some(w => !w.frc) ? ['Check witnesses', 'terra'] : c.stage === 2 ? [`Needs ${need} witness${need === 1 ? '' : 'es'}`, 'terra'] : c.stage === 4 ? ['Ready for Gram Sabha', 'terra'] : ['In progress', 'forest'];
+  const statusPill = isField ? (fvSched ? ['Visit ' + fmt.short(c.fieldVisit.date), 'terra'] : ['Needs a visit date', 'terra']) : c.status === 'titled' ? ['Title approved', 'green'] : c.status === 'rejected' ? ['Not accepted', 'red'] : !rec.sealOk ? ['Record changed', 'red'] : c.stage === 1 ? [c.frcReturn ? 'Sent back to family' : 'Needs your review', 'terra'] : c.stage === 2 && c.witnesses.some(w => !w.frc) ? ['Check witnesses', 'terra'] : c.stage === 2 ? [`Needs ${need} witness${need === 1 ? '' : 'es'}`, 'terra'] : c.stage === 4 ? (c.gsMeeting && c.gsMeeting.status === 'scheduled' ? ['Gram Sabha ' + fmt.short(c.gsMeeting.date), 'terra'] : ['Gram Sabha date needed', 'terra']) : ['In progress', 'forest'];
   const isFrc = u.role === 'frc' && c.status === 'active';
   const okW = c.witnesses.filter(w => w.frc && w.frc.decision === 'accepted').length;
   const waitW = c.witnesses.filter(w => !w.frc).length;
@@ -233,7 +233,12 @@ VS.route('/case/:id', async (app, params, id) => {
     if (s.index === 2) return `${Math.max(0, 2 - okW)} more confirmed witness${2 - okW === 1 ? '' : 'es'} needed. Elders call ${VS.state.config.tollFree} and say "witness for ${c.id.slice(3)}". You can remind the family: they get a call.`;
     if (s.index === 3 && isField) return fvSched ? `The visit is fixed for ${fmt.dt(c.fieldVisit.date)}. On the day, open the field visit to walk the boundary with GPS, take photos and check both witnesses in person.` : 'Pick a date and time for the visit below. The family is called straight away with the date, and the neighbours are told too.';
     if (s.index === 3) return c.fieldVisit.status === 'scheduled' ? `Field visit on ${fmt.dt(c.fieldVisit.date)} with ${c.fieldVisit.officer}. Please be there with the family.` : 'The field officer will fix a date to walk the land with the family.';
-    if (s.index === 4) return 'Place this claim before the Gram Sabha and record the decision here.';
+    if (s.index === 4) {
+      const m = c.gsMeeting;
+      if (m && m.status === 'scheduled') return `On the agenda of the ${m.village} Gram Sabha on ${fmt.dt(m.date)}, at ${m.place}.${u.role === 'frc' ? ' On the day, open the meeting to record who came and the vote.' : ''}`;
+      if (m && m.status === 'adjourned') return u.role === 'frc' ? `The Gram Sabha on ${fmt.date(m.date)} was adjourned for lack of quorum. Fix a new date with the Gram Panchayat secretary.` : 'The last Gram Sabha was adjourned. The FRC member is fixing a new date.';
+      return u.role === 'frc' ? 'Fix the Gram Sabha date with the Gram Panchayat secretary and put this claim on the agenda. The family and the witnesses are told straight away.' : 'The FRC member is fixing the Gram Sabha date with the Gram Panchayat.';
+    }
     return 'With the committee. The family is called as soon as they decide.';
   };
   let sel = params.step != null ? Math.max(0, Math.min(7, +params.step)) : Math.min(c.stage, 7);
@@ -256,7 +261,7 @@ VS.route('/case/:id', async (app, params, id) => {
           ${ico(cl.direction === 'out' ? 'out' : cl.kind === 'witness' ? 'users' : 'in', cl.direction === 'out' ? 'terracotta' : 'forest', 18)}
           <span class="sp-call-m"><b>${esc(cl.summary)}</b><span>${fmt.dt(cl.at)} · ${fmt.dur(cl.durationSec)} · ${esc(OFF_KIND[cl.kind] || 'Call')}${cl.docNo ? ' · ' + cl.docNo : ''}</span></span>
           <span class="sp-call-go">Read call ${icon('arrow', '#1E3B2C', 15, 2)}</span></button>`).join('')}</div>` : ''}
-      ${seals.length && ['committee', 'admin'].includes(u.role) ? `<h3 class="cd-h">Sealed in this step</h3><div class="sp-seals">${seals.map(x => `<div>${icon('lock', '#1E7A46', 15, 2)}<span><b>${esc(x.name)}</b><span class="mono">Block #${x.block} · ${x.contentHash.slice(0, 10)}…${x.contentHash.slice(-6)}</span></span>${pill('Sealed', 'green', 'check')}</div>`).join('')}</div>` : ''}
+      ${seals.length && ['sdlc', 'dlc', 'admin'].includes(u.role) ? `<h3 class="cd-h">Sealed in this step</h3><div class="sp-seals">${seals.map(x => `<div>${icon('lock', '#1E7A46', 15, 2)}<span><b>${esc(x.name)}</b><span class="mono">Block #${x.block} · ${x.contentHash.slice(0, 10)}…${x.contentHash.slice(-6)}</span></span>${pill('Sealed', 'green', 'check')}</div>`).join('')}</div>` : ''}
       ${next && !(s.state === 'current' && ['frc', 'field'].includes(u.role)) ? `<div class="sp-next">${icon('arrow', '#B4471F', 16, 2)}<span><b>${s.state === 'current' ? 'What to do now' : 'Next'}</b>${esc(next)}</span></div>` : ''}
       <div class="sp-nav">
         ${i > 0 ? `<button class="btn ghost sm" data-go="${i - 1}">${icon('back', '#1E3B2C', 14, 2)}${esc(rec.steps[i - 1].name)}</button>` : '<span></span>'}
@@ -283,10 +288,11 @@ VS.route('/case/:id', async (app, params, id) => {
 
   const acts = [
     c.status === 'active' && c.stage === 2 && u.role === 'frc' && c.witnesses.filter(w => !(w.frc && w.frc.decision === 'rejected')).length < 2 ? `<button class="btn ghost" id="remind">${icon('out', '#1E3B2C', 16, 2)}Remind family</button>` : '',
-    c.status === 'active' && c.stage === 4 && u.role === 'frc' ? `<button class="btn accent" id="gsrec">${icon('vote', '#FBF7EE', 16, 2)}Record Gram Sabha</button>` : '',
-    u.role === 'committee' ? `<a class="btn ghost" href="#/review/${c.id}">${icon('shield', '#1E3B2C', 16, 2)}Review &amp; decide</a>` : '',
+    c.status === 'active' && c.stage === 4 && u.role === 'frc' ? (c.gsMeeting && c.gsMeeting.status === 'scheduled' ? `<a class="btn accent" href="#/gramsabha/${c.gsMeeting.id}">${icon('vote', '#FBF7EE', 16, 2)}Open Gram Sabha</a>` : `<a class="btn accent" href="#/gramsabha/new?c=${c.id}">${icon('cal', '#FBF7EE', 16, 2)}Fix Gram Sabha date</a>`) : '',
+    c.gramSabha && c.gramSabha.meetingId && u.role !== 'field' ? `<a class="btn ghost" href="#/gramsabha/${c.gramSabha.meetingId}">${icon('vote', '#1E3B2C', 16, 2)}Gram Sabha record</a>` : '',
+    ['sdlc', 'dlc'].includes(u.role) ? `<a class="btn ghost" href="#/review/${c.id}">${icon('shield', '#1E3B2C', 16, 2)}Review &amp; decide</a>` : '',
     isField && fvSched ? `<a class="btn accent" href="#/field/${c.id}">${icon('map', '#FBF7EE', 16, 2)}Start field visit</a>` : '',
-    ['committee', 'admin'].includes(u.role) && `<button class="btn primary" id="opendoc">${icon('doc', '#FBF7EE', 16, 2)}Case record</button>`
+    ['sdlc', 'dlc', 'admin'].includes(u.role) && `<button class="btn primary" id="opendoc">${icon('doc', '#FBF7EE', 16, 2)}Case record</button>`
   ].filter(Boolean).join('');
 
   app.innerHTML = VS.officerShell(back[1], `
@@ -299,9 +305,10 @@ VS.route('/case/:id', async (app, params, id) => {
       <div class="of-task-l"><span class="label" style="color:var(--terra)">What to do now</span><p>${esc(c.status !== 'active' ? 'Nothing to do on this claim.' : offNext(rec.steps[Math.min(c.stage, 7)]) || 'Nothing for you right now. You will see this claim again when it needs you.')}</p></div>
       <div class="of-task-s">${u.role === 'field'
         ? `<div><b>${c.fieldVisit.status === 'scheduled' ? fmt.short(c.fieldVisit.date) + ', ' + fmt.time(c.fieldVisit.date) : 'Not fixed'}</b><span>Visit</span></div><div><b>${esc(f.village)}</b><span>Village</span></div><div><b>${okW}/2</b><span>Witnesses to re-check</span></div>`
+        : c.stage === 4 && c.status === 'active' ? `<div><b>${c.gsMeeting && c.gsMeeting.status === 'scheduled' ? fmt.short(c.gsMeeting.date) + ', ' + fmt.time(c.gsMeeting.date) : 'Not fixed'}</b><span>Gram Sabha</span></div><div><b>${c.fieldVisit.areaAcres || '—'} ac</b><span>Land measured</span></div><div><b>${okW}/2</b><span>Witnesses confirmed</span></div>`
         : `<div><b>${c.status === 'titled' ? '8/8' : c.stage + 1 + '/8'}</b><span>${esc(c.stageName)}</span></div><div><b>${c.days}</b><span>Day${c.days === 1 ? '' : 's'} at this step</span></div><div><b>${okW}/2</b><span>Witnesses confirmed</span></div>`}</div>
     </section>
-    <section class="card cp-sum" data-roles="committee admin" aria-label="Case summary">
+    <section class="card cp-sum" data-roles="sdlc dlc admin" aria-label="Case summary">
       <div class="cp-sum-l"><div class="between"><span class="label">Case summary</span><span class="ai-badge">${VS.botAvatar(16)}Prepared by Saathi AI</span></div><p class="cp-sum-p">${esc(rec.summary)}</p></div>
       <div class="cp-stats">
         <div><b>${c.status === 'titled' ? '8/8' : c.stage + 1 + '/8'}</b><span>${c.status === 'titled' ? 'Complete' : 'Step · ' + esc(c.stageName)}</span></div>
@@ -321,11 +328,11 @@ VS.route('/case/:id', async (app, params, id) => {
             ${c.witnesses.filter(w => w.frc && w.frc.decision === 'accepted').map(w => { const diff = (w.answers || []).filter(a => !a.match); return `<div class="ofp-r"><span class="avatar" style="width:40px;height:40px;font-size:18px;background:#5B6B4E">${esc(w.name[0])}</span><span class="ofp-t"><b>${esc(w.name)}${w.age ? ', ' + esc(w.age) : ''}</b><span>Witness · ${w.score}/${w.total} match${diff.length ? ' · ask again: ' + diff.map(a => ({ years: 'years', crops: 'crops', north: 'north side', east: 'east side', south: 'south side', west: 'west side' }[a.key] || a.key)).join(', ') : ''}</span></span><a class="ofp-call" href="tel:+91${w.phone}" aria-label="Call ${esc(w.name)}">${icon('phone', '#1E3B2C', 16, 2)}</a></div>`; }).join('')}
           </div>
         </section>
-        <section class="card cp-prog" data-roles="frc committee admin" aria-label="Progress">
+        <section class="card cp-prog" data-roles="frc sdlc dlc admin" aria-label="Progress">
           <div class="between"><span class="label">Progress</span><span class="small muted">Tap a step</span></div>
           <ol class="psteps">${progress}</ol>
         </section>
-        <section class="card of-fam" data-roles="frc committee admin" aria-label="The family">
+        <section class="card of-fam" data-roles="frc sdlc dlc admin" aria-label="The family">
           <span class="label">The family</span>
           <div class="pf-frc"><span class="avatar" style="width:48px;height:48px;font-size:22px">${esc(f.name[0])}</span><span><b>${esc(f.name)}</b><span>${f.spouse && f.spouse !== 'None' ? 'With ' + esc(f.spouse) + ' · ' : ''}${f.familySize} people</span></span></div>
           <div class="of-kv"><span>Phone</span><b>${fmt.phone(c.claimantPhone)}</b></div>
@@ -335,7 +342,7 @@ VS.route('/case/:id', async (app, params, id) => {
         </section>
       </div>
       <div class="cp-col b">
-        <section class="card cp-step" data-roles="frc committee admin" id="stepbox" aria-live="polite">${stepHtml(sel)}</section>
+        <section class="card cp-step" data-roles="frc sdlc dlc admin" id="stepbox" aria-live="polite">${stepHtml(sel)}</section>
         ${isField ? (() => {
           const d0 = fvSched ? new Date(c.fieldVisit.date) : (() => { const d = new Date(Date.now() + 864e5); d.setHours(10, 0, 0, 0); return d; })();
           const local = new Date(d0.getTime() - d0.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
@@ -376,18 +383,18 @@ VS.route('/case/:id', async (app, params, id) => {
           </div>
           <div class="grid-kv cp-kv">${kv('Years farmed', f.years + ' years')}${kv('Crops', esc((f.crops || []).join(', ')))}${kv('Village', esc(f.village + ', ' + f.district))}</div>
         </section>
-        <section class="card cp-form" data-roles="frc committee admin" aria-label="Claim form">
+        <section class="card cp-form" data-roles="frc sdlc dlc admin" aria-label="Claim form">
           <div class="between"><span class="label">Claim form · filled from the call</span>${c.seal.ok ? pill('Sealed · unchanged', 'green', 'check') : pill('Changed after sealing', 'red', 'x')}</div>
           <div class="grid-kv cp-kv">${[['Claimant', f.name], ['Husband / wife', f.spouse], ['Family', f.familySize + ' people'], ['Village', f.village + ', ' + f.district], ['Years farmed', f.years + ' years'], ['Crops', (f.crops || []).join(', ')], ['North', nb.north], ['East', nb.east], ['South', nb.south], ['West', nb.west]].map(([k, v]) => kv(k, esc(v))).join('')}</div>
           <div class="small muted" style="margin-top:12px">${icon('lock', '#6B6250', 14)} Seal ${formEntry ? formEntry.expected.slice(0, 6) + '…' + formEntry.expected.slice(-6) + ' · block #' + formEntry.index : ''}</div>
         </section>
-        <section class="card cp-wit" data-roles="frc committee admin" aria-label="Witness statements">
+        <section class="card cp-wit" data-roles="frc sdlc dlc admin" aria-label="Witness statements">
           <div class="between"><span class="label">Witness statements · ${okW} of 2 confirmed</span><span class="small muted">${c.stage < 2 ? 'Elders can call after you accept the claim' : 'Answers are compared with the claim form'}</span></div>
           ${witnessHtml}
         </section>
-        ${c.fieldVisit.status !== 'none' ? `<section class="card" data-roles="frc committee admin"><span class="label">Field visit</span><div class="grid-kv cp-kv">${c.fieldVisit.status === 'scheduled' ? kv('Date', fmt.dt(c.fieldVisit.date)) + kv('Officer', esc(c.fieldVisit.officer)) + kv('Status', 'Scheduled') : kv('Measured', c.fieldVisit.areaAcres + ' acres') + kv('Boundary points', c.fieldVisit.boundary.length) + kv('Photos', c.fieldVisit.photos.length) + kv('Officer', esc(c.fieldVisit.officer)) + kv('Done', fmt.date(c.fieldVisit.doneAt))}</div>${c.fieldVisit.report ? `<p class="small" style="margin:10px 0 0">${esc(c.fieldVisit.report)}</p>` : ''}</section>` : ''}
+        ${c.fieldVisit.status !== 'none' ? `<section class="card" data-roles="frc sdlc dlc admin"><span class="label">Field visit</span><div class="grid-kv cp-kv">${c.fieldVisit.status === 'scheduled' ? kv('Date', fmt.dt(c.fieldVisit.date)) + kv('Officer', esc(c.fieldVisit.officer)) + kv('Status', 'Scheduled') : kv('Measured', c.fieldVisit.areaAcres + ' acres') + kv('Boundary points', c.fieldVisit.boundary.length) + kv('Photos', c.fieldVisit.photos.length) + kv('Officer', esc(c.fieldVisit.officer)) + kv('Done', fmt.date(c.fieldVisit.doneAt))}</div>${c.fieldVisit.report ? `<p class="small" style="margin:10px 0 0">${esc(c.fieldVisit.report)}</p>` : ''}</section>` : ''}
       </div>
-      <div class="cp-col c" data-roles="committee admin">
+      <div class="cp-col c" data-roles="sdlc dlc admin">
         <aside class="card cp-doc" aria-label="Case record">
           <div class="between"><span class="label">Case record</span>${rec.sealOk ? pill('Sealed · original', 'green', 'check') : pill('Changed after sealing', 'red', 'x')}</div>
           <button class="cd-thumb cp-thumb" id="preview" aria-label="Open the case record"><iframe tabindex="-1" title="Case record thumbnail" id="thumb"></iframe><span class="cd-thumb-h">${icon('eye', '#FBF7EE', 16, 2)}Preview</span></button>
@@ -460,14 +467,14 @@ VS.route('/case/:id', async (app, params, id) => {
     });
   });
   const rm = $('#remind', app); if (rm) rm.onclick = async () => { try { await api('POST', `/api/claims/${c.id}/remind`); toast('The family will get a call to remind them'); } catch (e) { toast(e.message, true); } };
-  const gs = $('#gsrec', app); if (gs) gs.onclick = () => gramSabhaModal({ id: c.id, name: f.name, witnesses: c.witnesses, visit: { areaAcres: c.fieldVisit.areaAcres } });
-}, { roles: ['frc', 'field', 'committee', 'admin'] });
+}, { roles: ['frc', 'field', 'sdlc', 'dlc', 'admin'] });
 
 // ---------------- FRC member
 VS.route('/frc', async (app) => {
   app.innerHTML = VS.officerShell('Village claims', '<p class="muted">Loading…</p>');
-  const { claims } = await api('GET', '/api/claims');
+  const [{ claims }, gsData] = await Promise.all([api('GET', '/api/claims'), api('GET', '/api/gramsabhas')]);
   const u = VS.state.user;
+  const nextGs = gsData.meetings.filter(m => m.status === 'scheduled').sort((a, b) => a.date.localeCompare(b.date))[0];
   const weekAgo = Date.now() - 7 * 864e5;
   const fresh = claims.filter(c => new Date(c.createdAt).getTime() > weekAgo);
   const ready = claims.filter(c => c.stage === 4 && c.status === 'active');
@@ -491,51 +498,28 @@ VS.route('/frc', async (app) => {
           <td class="mono"><b>${c.id}</b></td><td><span class="nm">${esc(c.name)}</span><span class="small muted" style="display:block">${c.familySize} people</span></td>
           <td>${c.filedVia === 'phone' ? pill('Phone call', 'forest', 'in') : pill('Filed by FRC', 'neutral', 'users')}</td>
           <td>${witnessPill(c)}</td><td>${stagePill(c)}</td>
-          <td style="text-align:right">${c.status === 'active' && c.stage === 1 && !c.frcReturn ? `<button class="btn accent sm" data-open="${c.id}">Review</button>` : c.status === 'active' && c.stage === 2 && c.witnesses.some(w => !w.frc) ? `<button class="btn accent sm" data-open="${c.id}">Review</button>` : c.status === 'active' && c.stage === 2 ? `<button class="btn ghost sm" data-remind="${c.id}">Remind family</button>` : c.status === 'active' && c.stage === 4 ? `<button class="btn primary sm" data-gs="${c.id}">Record Gram Sabha</button>` : `<button class="btn ghost sm" data-open="${c.id}">Open</button>`}</td></tr>`).join('') || `<tr><td colspan="6" class="muted" style="padding:22px 14px">No claims yet. When a family calls the toll-free line, their claim appears here automatically.</td></tr>`}
+          <td style="text-align:right">${c.status === 'active' && c.stage === 1 && !c.frcReturn ? `<button class="btn accent sm" data-open="${c.id}">Review</button>` : c.status === 'active' && c.stage === 2 && c.witnesses.some(w => !w.frc) ? `<button class="btn accent sm" data-open="${c.id}">Review</button>` : c.status === 'active' && c.stage === 2 ? `<button class="btn ghost sm" data-remind="${c.id}">Remind family</button>` : c.status === 'active' && c.stage === 4 ? (c.gsMeeting && c.gsMeeting.status === 'scheduled' ? `<a class="btn primary sm" href="#/gramsabha/${c.gsMeeting.id}">Gram Sabha</a>` : `<a class="btn accent sm" href="#/gramsabha/new?c=${c.id}">Fix date</a>`) : `<button class="btn ghost sm" data-open="${c.id}">Open</button>`}</td></tr>`).join('') || `<tr><td colspan="6" class="muted" style="padding:22px 14px">No claims yet. When a family calls the toll-free line, their claim appears here automatically.</td></tr>`}
       </tbody></table></div>
       <aside class="stack frc-aside" style="flex:1 1 280px;gap:18px">
-        <div class="card dark stack" style="gap:10px">
-          <span class="label" style="color:#E9B98F">Next Gram Sabha</span>
-          <span class="serif" style="font-size:28px;line-height:1.1">${nextSunday().toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })}, 10 am</span>
-          <span class="small" style="color:#C9D5CC">${esc(u.area)} school · ${ready.length} claim${ready.length === 1 ? '' : 's'} on the agenda</span>
-          <span class="small" style="color:#9FB5A6">Quorum: at least half of adult members, and one-third of those present must be women</span>
-          ${ready.length ? `<button class="btn light" data-gs="${ready[0].id}">Record decision · ${ready[0].id}</button>` : ''}
+        <div class="card dark stack gs-mini" style="gap:10px">
+          <span class="label" style="color:#E9B98F">${nextGs ? 'Next Gram Sabha' : 'Gram Sabha'}</span>
+          ${nextGs ? `<span class="serif" style="font-size:28px;line-height:1.1">${new Date(nextGs.date).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' })}, ${fmt.time(nextGs.date)}</span>
+            <span class="small" style="color:#C9D5CC">${esc(nextGs.place)} · ${nextGs.agenda.length} claim${nextGs.agenda.length === 1 ? '' : 's'} on the agenda</span>
+            <span class="small" style="color:#9FB5A6">Quorum: ${Math.ceil(nextGs.adults / 2)} of ${nextGs.adults} adults, one-third of them women</span>
+            <a class="btn light" href="#/gramsabha/${nextGs.id}">${icon('vote', '#1E3B2C', 16, 2)}Open meeting</a>`
+          : `<span class="serif" style="font-size:28px;line-height:1.1">Not fixed yet</span>
+            <span class="small" style="color:#C9D5CC">${gsData.ready.length ? `${gsData.ready.length} claim${gsData.ready.length === 1 ? ' is' : 's are'} ready after the field visit` : 'Claims come here after the field visit'}</span>
+            <span class="small" style="color:#9FB5A6">Fix the date with the Gram Panchayat secretary. Families and witnesses are told by call and SMS.</span>
+            ${gsData.ready.length ? `<a class="btn light" href="#/gramsabha/new">${icon('cal', '#1E3B2C', 16, 2)}Fix Gram Sabha date</a>` : ''}`}
         </div>
         <div class="card"><span class="label">Latest activity</span>
           <ul class="list" style="margin-top:6px">${activity.slice(0, 6).map(a => `<li style="font-size:14px;align-items:flex-start;padding:9px 0"><span><span style="display:block">${esc(a.text)}</span><span class="small muted">${fmt.rel(a.at)}</span></span></li>`).join('') || '<li class="small muted" style="padding:9px 0">Nothing yet.</li>'}</ul></div>
       </aside>
     </div>`);
-  $$('tr[data-id]', app).forEach(r => r.onclick = e => { if (e.target.closest('button')) return; VS.go('#/case/' + r.dataset.id); });
+  $$('tr[data-id]', app).forEach(r => r.onclick = e => { if (e.target.closest('button, a')) return; VS.go('#/case/' + r.dataset.id); });
   $$('[data-open]', app).forEach(b => b.onclick = () => VS.go('#/case/' + b.dataset.open));
   $$('[data-remind]', app).forEach(b => b.onclick = async () => { try { await api('POST', `/api/claims/${b.dataset.remind}/remind`); toast('The family will get a call to remind them'); } catch (e) { toast(e.message, true); } });
-  $$('[data-gs]', app).forEach(b => b.onclick = () => gramSabhaModal(claims.find(c => c.id === b.dataset.gs)));
 }, { roles: ['frc'] });
-
-function gramSabhaModal(c) {
-  let decision = 'approved';
-  modal(`<div class="between"><h2 class="h">Gram Sabha decision · ${esc(c.id)}</h2><button class="btn ghost sm" data-close>Close</button></div>
-    <p class="small muted" style="margin:0">${esc(c.name)} · ${c.witnesses.length} witnesses · field report done${c.visit.areaAcres ? ' · ' + c.visit.areaAcres + ' acres' : ''}</p>
-    <form id="gs" class="stack">
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-        <button type="button" class="choice on" data-d="approved"><span class="dot"></span><span><b>Approved</b><span class="d">Send to sub-division</span></span></button>
-        <button type="button" class="choice" data-d="rejected"><span class="dot"></span><span><b>Not approved</b><span class="d">Family is called with the reason</span></span></button></div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-        <div class="field"><label for="pr">Members present</label><div class="input"><input id="pr" type="number" min="1" value="52"></div></div>
-        <div class="field"><label for="wo">Women present</label><div class="input"><input id="wo" type="number" min="0" value="21"></div></div></div>
-      <div class="field hidden" id="rw"><label for="rs">Reason</label><textarea class="ta" id="rs" placeholder="The family will hear this on their callback"></textarea></div>
-      <div id="err" class="error hidden"></div>
-      <button class="btn primary lg">Save decision &amp; call the family</button>
-    </form>`, (m, close) => {
-    $$('[data-d]', m).forEach(b => b.onclick = () => { decision = b.dataset.d; $$('[data-d]', m).forEach(x => x.classList.toggle('on', x === b)); $('#rw', m).classList.toggle('hidden', decision === 'approved'); });
-    $('#gs', m).onsubmit = async e => {
-      e.preventDefault();
-      try {
-        await api('POST', `/api/claims/${c.id}/gramsabha`, { decision, present: +$('#pr', m).value, women: +$('#wo', m).value, reason: $('#rs', m).value });
-        close(); toast('Saved. The family is being called now.'); VS.render();
-      } catch (err) { $('#err', m).textContent = err.message; $('#err', m).classList.remove('hidden'); }
-    };
-  });
-}
 
 // ---------------- Field officer
 VS.route('/field', async (app) => {
@@ -687,16 +671,17 @@ VS.route('/committee', async (app, params) => {
   app.innerHTML = VS.officerShell('All claims', '<p class="muted">Loading…</p>');
   const { claims, stages } = await api('GET', '/api/claims');
   let filter = params.f || 'queue';
+  const me = VS.state.user.role, myStage = me === 'sdlc' ? 5 : 6;
   const draw = () => {
-    const queue = claims.filter(c => [5, 6].includes(c.stage) && c.status === 'active');
-    const list = claims.filter(c => filter === 'all' || (filter === 'queue' && [5, 6].includes(c.stage) && c.status === 'active') || (filter === 'tampered' && !c.sealOk) || (filter === 'flags' && c.witnesses.some(w => w.flags.length)) || (filter === 'closed' && c.status !== 'active') || String(c.stage) === filter && c.status === 'active')
+    const queue = claims.filter(c => c.stage === myStage && c.status === 'active');
+    const list = claims.filter(c => filter === 'all' || (filter === 'queue' && c.stage === myStage && c.status === 'active') || (filter === 'tampered' && !c.sealOk) || (filter === 'flags' && c.witnesses.some(w => w.flags.length)) || (filter === 'closed' && c.status !== 'active') || String(c.stage) === filter && c.status === 'active')
       .sort((a, b) => a.sealOk - b.sealOk || b.days - a.days);
     const avg = queue.length ? Math.round(queue.reduce((s, c) => s + c.days, 0) / queue.length) : 0;
     const tampered = claims.filter(c => !c.sealOk);
     const chips = [['queue', 'Review queue · ' + queue.length], ['all', 'All · ' + claims.length], ['tampered', 'Tampered · ' + tampered.length], ['flags', 'Witness flags'], ['3', 'Field visit'], ['4', 'Gram Sabha'], ['closed', 'Closed']];
     app.innerHTML = VS.officerShell('All claims', `
-      <div class="between" style="align-items:flex-end">${title('Claims in <em>Nilgiris</em>', 'Sub-divisional and district committee · seals are re-checked every time this page loads')}<span class="small muted">${fmt.dt(new Date().toISOString())}</span></div>
-      <div class="stats">${statBox(queue.length, 'Waiting for committee')}${statBox(avg + ' days', 'Average wait')}${statBox(`${claims.length - tampered.length} / ${claims.length}`, 'Seals verified', '', '#1E7A46')}${statBox(tampered.length, 'Tampering alerts', tampered.length ? 'alert' : '', tampered.length ? '#B42318' : null)}</div>
+      <div class="between" style="align-items:flex-end">${title(me === 'sdlc' ? 'Sub-division <em>review</em>' : 'District <em>review</em>', (me === 'sdlc' ? 'Sub-Divisional Level Committee (SDLC) · Udhagamandalam · checks Gram Sabha resolutions and evidence' : 'District Level Committee (DLC) · Nilgiris · gives the final decision on each claim') + ' · seals are re-checked every time this page loads')}<span class="small muted">${fmt.dt(new Date().toISOString())}</span></div>
+      <div class="stats">${statBox(queue.length, me === 'sdlc' ? 'Waiting for SDLC' : 'Waiting for DLC')}${statBox(avg + ' days', 'Average wait')}${statBox(`${claims.length - tampered.length} / ${claims.length}`, 'Seals verified', '', '#1E7A46')}${statBox(tampered.length, 'Tampering alerts', tampered.length ? 'alert' : '', tampered.length ? '#B42318' : null)}</div>
       <div class="chips">${chips.map(([k, n]) => `<button class="chip ${k === filter ? 'on' : ''}" data-f="${k}">${n}</button>`).join('')}</div>
       <div class="tablewrap"><table class="t"><thead><tr><th>CLAIM</th><th>CLAIMANT</th><th>STAGE</th><th>DAYS</th><th>WITNESS MATCH</th><th>FIELD REPORT</th><th>SEAL</th></tr></thead><tbody>
         ${list.length ? list.map(c => `<tr class="click ${c.sealOk ? '' : 'bad'}" data-id="${c.id}"><td class="mono"><b>${c.id}</b></td><td><span class="nm">${esc(c.name)}</span><span class="small muted" style="display:block">${esc(c.village)}</span></td>
@@ -708,7 +693,7 @@ VS.route('/committee', async (app, params) => {
     $$('tr[data-id]', app).forEach(r => r.onclick = () => VS.go('#/review/' + r.dataset.id));
   };
   draw();
-}, { roles: ['committee'] });
+}, { roles: ['sdlc', 'dlc'] });
 
 VS.route('/review/:id', async (app, params, id) => {
   app.innerHTML = VS.officerShell('All claims', '<p class="muted">Loading…</p>');
@@ -717,7 +702,8 @@ VS.route('/review/:id', async (app, params, id) => {
   const changes = c.seal.entries.filter(e => !e.ok).flatMap(e => e.changes);
   const changed = k => changes.find(x => x.field === 'form.' + k);
   const formKV = (label, key, v) => { const ch = changed(key); return kv(label, ch ? `<s style="color:#6B6250">${esc(ch.sealed)}</s> → <span style="color:#B42318">${esc(ch.now)}</span>` : esc(v), Boolean(ch)); };
-  const canDecide = [5, 6].includes(c.stage) && c.status === 'active';
+  const myRole = VS.state.user.role;
+  const canDecide = c.status === 'active' && ((myRole === 'sdlc' && c.stage === 5) || (myRole === 'dlc' && c.stage === 6));
   const gs = c.gramSabha;
   app.innerHTML = VS.officerShell('All claims', `
     <a href="#/committee" class="small">← All claims</a>
@@ -734,6 +720,9 @@ VS.route('/review/:id', async (app, params, id) => {
           ${(w.answers || []).map(a => `<div class="mrow"><span class="gr"><span class="k">${esc(a.q)}</span><span class="v" style="font-size:14px">${esc(a.said)}</span></span>${a.match ? icon('check', '#1E7A46', 15, 2.2) : icon('x', '#B42318', 15, 2.2)}</div>`).join('')}
           ${(w.flags || []).length ? `<p class="small" style="color:#8A5A12;margin:8px 0 0">⚑ ${w.flags.map(esc).join(' · ')}</p>` : ''}</details>`).join('') || '<p class="small muted">No witnesses yet.</p>'}
         ${c.witnesses.length && c.witnesses.every(w => !(w.flags || []).length) ? '<p class="small muted" style="margin:10px 0 0">No red flags: different phones and households, all from the village.</p>' : ''}</section>
+      <section class="card"><div class="between"><span class="label">Gram Sabha resolution</span>${gs ? pill(gs.decision === 'approved' ? 'Approved' : 'Not approved', gs.decision === 'approved' ? 'green' : 'red', gs.decision === 'approved' ? 'check' : 'x') : ''}</div>
+        ${gs ? `${kv('Meeting', esc(fmt.dt(gs.date)) + (gs.place ? ' · ' + esc(gs.place) : ''))}${kv('Present', `${gs.present}${gs.adults ? ' of ' + gs.adults : ''} adults · ${gs.women} women`)}${gs.votesFor != null ? kv('Vote', `${gs.votesFor} for · ${gs.votesAgainst} against`) : ''}${gs.claimantPresent != null ? kv('Claimant present', gs.claimantPresent ? 'Yes' : 'No') : ''}${gs.resolutionNo ? kv('Resolution', `<span class="mono">${esc(gs.resolutionNo)}</span>`) : ''}${gs.reason ? kv('Reason', esc(gs.reason)) : ''}
+          ${gs.meetingId ? `<a class="btn ghost sm" style="margin-top:10px" href="#/gramsabha/${gs.meetingId}">${icon('doc', '#1E3B2C', 14, 2)}Open meeting record</a>` : ''}` : '<p class="small muted">The Gram Sabha has not voted on this claim yet.</p>'}</section>
       <section class="card" style="padding:0;overflow:hidden"><div style="padding:18px 20px 8px"><span class="label">Field report${c.fieldVisit.officer ? ' · ' + esc(c.fieldVisit.officer) : ''}</span></div>
         ${c.fieldVisit.status === 'done' ? `<div class="map" style="min-height:300px">${boundarySVG(c.fieldVisit.boundary, { acres: c.fieldVisit.areaAcres })}</div>
           <div style="padding:6px 20px 16px">${kv('Boundary walked', c.fieldVisit.areaAcres + ' acres · ' + c.fieldVisit.boundary.length + ' GPS points')}${kv('Photos', c.fieldVisit.photos.length + ' geo-tagged')}${c.fieldVisit.photos.length ? `<div class="fv-photos">${c.fieldVisit.photos.filter(Boolean).map((u, i) => `<a href="${esc(u)}" target="_blank" rel="noopener" aria-label="Open photo ${i + 1}"><img src="${esc(u)}" alt="Field visit photo ${i + 1}" loading="lazy"></a>`).join('')}</div>` : ''}${gs ? kv('Gram Sabha', `${gs.decision === 'approved' ? 'Approved' : 'Not approved'} ${fmt.date(gs.date)} · ${gs.present} present (${gs.women} women) · quorum met`) : ''}</div>`
@@ -743,9 +732,9 @@ VS.route('/review/:id', async (app, params, id) => {
       <section class="card stack" style="flex:1 1 380px;gap:10px"><span class="label">Ledger chain (SHA-256)</span>
         ${c.chain.map(e => `<span style="display:flex;justify-content:space-between;gap:10px" class="mono ${e.claimId === c.id ? '' : 'muted'}"><span>#${e.index} · ${esc(e.claimId)} · ${esc(e.type)} · ${e.ok ? e.expected.slice(0, 6) + '…' + e.expected.slice(-4) : `expected ${e.expected.slice(0, 6)}… found ${e.found.slice(0, 6)}…`}</span><span style="color:${e.ok ? '#1E7A46' : '#B42318'}">${e.ok ? '✓' : '✗'}</span></span>`).join('')}
         <span class="small muted">Each record's hash is chained to the one before it, so no record can be changed quietly.</span></section>
-      <section class="card stack" style="flex:1 1 440px;gap:12px"><span class="label">Decision${c.stage === 5 ? ' · sub-divisional committee' : c.stage === 6 ? ' · district committee' : ''}</span>
+      <section class="card stack" style="flex:1 1 440px;gap:12px"><span class="label">Decision${c.stage === 5 ? ' · Sub-Divisional Level Committee (SDLC)' : c.stage === 6 ? ' · District Level Committee (DLC)' : ''}</span>
         ${canDecide ? `<div style="display:flex;flex-wrap:wrap;gap:10px">
-            ${c.seal.ok ? `<button class="btn primary" data-dec="approve">${icon('check', '#FBF7EE', 16)}${c.stage === 5 ? 'Pass to district' : 'Approve title'}</button>` : `<span class="btn" style="background:#D8CCB4;color:#6B6250;cursor:not-allowed">${icon('lock', '#6B6250', 15)}Approve · locked</span>`}
+            ${c.seal.ok ? `<button class="btn primary" data-dec="approve">${icon('check', '#FBF7EE', 16)}${c.stage === 5 ? 'Pass to DLC' : 'Approve title'}</button>` : `<span class="btn" style="background:#D8CCB4;color:#6B6250;cursor:not-allowed">${icon('lock', '#6B6250', 15)}Approve · locked</span>`}
             <button class="btn ghost" data-dec="sendback">Send back for re-visit</button><button class="btn ghost" data-dec="reject">Reject with reason</button></div>
           <textarea class="ta" id="reason" placeholder="Reason (needed to send back or reject). The family hears it on their callback."></textarea>
           <span class="small muted">Whatever you decide, the family gets an automatic call explaining it in their language.</span>`
@@ -759,15 +748,15 @@ VS.route('/review/:id', async (app, params, id) => {
     try { await api('POST', `/api/claims/${c.id}/decision`, { outcome: b.dataset.dec, reason: $('#reason', app).value }); toast('Decision saved · the family is being called now'); VS.render(); }
     catch (e) { toast(e.message, true); }
   });
-}, { roles: ['committee', 'admin'] });
+}, { roles: ['sdlc', 'dlc', 'admin'] });
 
 // ---------------- Admin: creates officer accounts (no public officer sign-up)
 VS.route('/admin', async (app) => {
   app.innerHTML = VS.officerShell('Officers', '<p class="muted">Loading…</p>');
   const { officers, families, claims } = await api('GET', '/api/admin/officers');
   const active = officers.filter(o => o.status === 'active');
-  const roleName = { frc: 'FRC member', field: 'Field officer', committee: 'Committee officer' };
-  const roleTone = { frc: 'neutral', field: 'forest', committee: 'terra' };
+  const roleName = { frc: 'FRC member', field: 'Field officer', sdlc: 'SDLC officer', dlc: 'DLC officer' };
+  const roleTone = { frc: 'neutral', field: 'forest', sdlc: 'amber', dlc: 'terra' };
   let role = 'frc';
   app.innerHTML = VS.officerShell('Officers', `
     ${title('District <em>officers</em>', 'Officers can\'t register themselves. You create their accounts and give them their sign-in number.')}
@@ -777,7 +766,7 @@ VS.route('/admin', async (app) => {
         <h2 class="h">Add an officer</h2>
         <form id="add" class="stack" novalidate>
           <div class="field"><span class="lbl">Officer type</span><div class="stack" style="gap:6px" role="radiogroup">
-            ${[['frc', 'FRC member', 'Village Forest Rights Committee'], ['field', 'Field officer', 'Forest or revenue, does field visits'], ['committee', 'Committee officer', 'Sub-divisional or district committee']].map(([k, n, d]) => `<button type="button" class="choice ${k === role ? 'on' : ''}" data-role="${k}" role="radio" aria-checked="${k === role}"><span class="dot"></span><span><b>${n}</b><span class="d">${d}</span></span></button>`).join('')}</div></div>
+            ${[['frc', 'FRC member', 'Village Forest Rights Committee'], ['field', 'Field officer', 'Forest or revenue, does field visits'], ['sdlc', 'SDLC officer', 'Sub-Divisional Level Committee'], ['dlc', 'DLC officer', 'District Level Committee']].map(([k, n, d]) => `<button type="button" class="choice ${k === role ? 'on' : ''}" data-role="${k}" role="radio" aria-checked="${k === role}"><span class="dot"></span><span><b>${n}</b><span class="d">${d}</span></span></button>`).join('')}</div></div>
           <div class="field"><label for="nm">Full name</label><div class="input"><input id="nm" placeholder="e.g. K. Meena"></div></div>
           <div class="field"><label for="ph">Mobile number (their sign-in)</label><div class="input"><span class="pre">+91</span><input id="ph" type="tel" inputmode="numeric" maxlength="11"></div></div>
           <div class="field"><label for="oid">Officer ID</label><div class="input"><input id="oid" placeholder="e.g. TN-FD-3310"></div><span class="hint">Checked against the department list automatically.</span></div>
@@ -821,4 +810,231 @@ VS.route('/audit', async (app) => {
     <div class="tablewrap"><table class="t"><thead><tr><th>WHEN</th><th>WHO</th><th>ACTION</th><th>CLAIM</th><th>DETAIL</th></tr></thead><tbody>
       ${audit.length ? audit.map(a => `<tr class="${/DEMO|tamper/i.test(a.action) ? 'bad' : ''}"><td class="small">${fmt.dt(a.at)}</td><td>${esc(a.by)}</td><td>${esc(a.action)}</td><td class="mono">${a.claimId ? `<a href="#/review/${a.claimId}">${esc(a.claimId)}</a>` : ''}</td><td class="small">${esc(a.detail)}</td></tr>`).join('') : '<tr><td colspan="5" class="muted">No actions yet.</td></tr>'}
     </tbody></table></div>`);
-}, { roles: ['committee', 'admin'] });
+}, { roles: ['sdlc', 'dlc', 'admin'] });
+
+// ---------------- Gram Sabha meetings
+// The Gram Panchayat convenes the Gram Sabha (FRA Rules, rule 3(1)) and its secretary acts as the
+// meeting's secretary. The FRC member fixes the date with them, puts ready claims on the agenda,
+// and records attendance and the vote. Quorum: half of the adults, one-third of those present women;
+// at least half of the claimants present; simple majority decides.
+const GS_STATUS = { scheduled: ['Fixed', 'terra'], held: ['Held', 'green'], adjourned: ['Adjourned', 'amber'] };
+const gsWhen = iso => new Date(iso).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Asia/Kolkata' }) + ', ' + fmt.time(iso);
+const isoDay = d => new Date(d.getTime() + 5.5 * 3600e3).toISOString().slice(0, 10);
+
+VS.route('/gramsabha', async (app) => {
+  const u = VS.state.user;
+  const shell = VS.officerShell.bind(null, u.role === 'frc' ? 'Gram Sabha' : 'Review queue');
+  app.innerHTML = shell('<p class="muted">Loading…</p>');
+  const { meetings, ready } = await api('GET', '/api/gramsabhas');
+  const next = meetings.filter(m => m.status === 'scheduled').sort((a, b) => a.date.localeCompare(b.date))[0];
+  const past = meetings.filter(m => m !== next);
+  const claimRow = (c, extra = '') => `<a class="gs-claim" href="#/case/${c.id}"><span class="mono"><b>${esc(c.id)}</b></span><span class="gs-claim-m"><b>${esc(c.name)}</b><span>${c.areaAcres ? c.areaAcres + ' acres · ' : ''}${c.witnesses.length} witness${c.witnesses.length === 1 ? '' : 'es'} · ${c.familySize} people</span></span>${extra}${icon('arrow', '#B9AE96', 15, 2)}</a>`;
+  app.innerHTML = shell(`
+    <div class="between" style="align-items:flex-end">${title(`${esc(u.role === 'frc' ? u.area : 'Nilgiris')} <em>Gram Sabha</em>`, 'Convened by the Gram Panchayat · the FRC places the ready claims before the village and records the vote')}
+      ${u.role === 'frc' && !next && ready.length ? `<a class="btn accent" href="#/gramsabha/new">${icon('cal', '#FBF7EE', 16, 2)}Fix Gram Sabha date</a>` : ''}</div>
+    <div class="gs-grid">
+      <section class="card gs-next ${next ? '' : 'empty'}">
+        <span class="label">${next ? 'Next meeting' : 'No meeting fixed'}</span>
+        ${next ? `<h2 class="gs-date">${esc(gsWhen(next.date))}</h2>
+          <p class="gs-place">${icon('map', '#B4471F', 16, 2)}${esc(next.place)}</p>
+          <div class="gs-facts"><div><b>${next.agenda.length}</b><span>Claim${next.agenda.length === 1 ? '' : 's'} on agenda</span></div><div><b>${Math.ceil(next.adults / 2)}</b><span>Must come (of ${next.adults})</span></div><div><b>⅓</b><span>Of them women</span></div></div>
+          <div class="gs-next-a"><a class="btn primary" href="#/gramsabha/${next.id}">${icon('vote', '#FBF7EE', 16, 2)}Open meeting</a></div>`
+        : `<p class="small muted" style="margin:6px 0 0">${u.role === 'frc' ? (ready.length ? 'Claims are ready. Talk to the Gram Panchayat secretary, agree a date and place, and fix it here. Every family and witness is told by call and SMS.' : 'Claims come here once the field visit is done.') : 'No Gram Sabha is fixed right now.'}</p>`}
+      </section>
+      ${u.role === 'frc' ? `<section class="card"><div class="between"><span class="label">Ready for the Gram Sabha</span>${pill(ready.length + ' claim' + (ready.length === 1 ? '' : 's'), ready.length ? 'terra' : 'neutral')}</div>
+        ${ready.length ? `<div class="gs-claims">${ready.map(c => claimRow(c, next ? `<button class="btn ghost sm" data-add="${c.id}">Add to meeting</button>` : '')).join('')}</div>`
+          : '<p class="small muted">Nothing waiting. Claims arrive here after the field officer submits the report.</p>'}</section>` : ''}
+    </div>
+    <section class="card"><span class="label">Meetings</span>
+      ${meetings.length ? `<div class="gs-list">${meetings.map(m => `<a class="gs-row" href="#/gramsabha/${m.id}">
+          <span class="gs-row-d"><b>${new Date(m.date).toLocaleDateString('en-IN', { day: 'numeric', timeZone: 'Asia/Kolkata' })}</b><span>${new Date(m.date).toLocaleDateString('en-IN', { month: 'short', timeZone: 'Asia/Kolkata' })}</span></span>
+          <span class="gs-row-m"><b>${esc(m.village)} Gram Sabha · ${fmt.time(m.date)}</b><span>${esc(m.place)} · ${m.agenda.map(esc).join(', ')}${m.attendance ? ` · ${m.attendance.present} of ${m.adults} came` : ''}</span></span>
+          ${pill(GS_STATUS[m.status][0], GS_STATUS[m.status][1])}</a>`).join('')}</div>` : '<p class="small muted">No meetings yet.</p>'}
+    </section>
+    <p class="small muted" style="margin:0">Forest Rights Rules: the Gram Panchayat convenes the Gram Sabha (rule 3(1)) and its secretary acts as secretary of the meeting. Quorum is half of the adult members, and one-third of those present must be women. To decide claims, at least half of the claimants must be present; a simple majority decides.</p>`);
+  $$('[data-add]', app).forEach(b => b.onclick = async e => {
+    e.preventDefault(); e.stopPropagation();
+    try { await api('POST', `/api/gramsabhas/${next.id}/add`, { claimId: b.dataset.add }); toast('Added. The family is being called with the date.'); VS.render(); } catch (err) { toast(err.message, true); }
+  });
+}, { roles: ['frc', 'sdlc', 'dlc', 'admin'] });
+
+VS.route('/gramsabha/new', async (app, params) => {
+  const u = VS.state.user;
+  app.innerHTML = VS.officerShell('Gram Sabha', '<p class="muted">Loading…</p>');
+  const { meetings, ready } = await api('GET', '/api/gramsabhas');
+  const open = meetings.find(m => m.status === 'scheduled');
+  if (open) return VS.go('#/gramsabha/' + open.id);
+  const last = meetings[0];
+  const pre = params.c ? [params.c] : ready.map(c => c.id);
+  const sun = nextSunday(); if (sun.getTime() - Date.now() < 4 * 864e5) sun.setDate(sun.getDate() + 7);
+  app.innerHTML = VS.officerShell('Gram Sabha', `
+    <a class="backlink" href="#/gramsabha">${icon('back', '#1E3B2C', 16, 2)}Gram Sabha</a>
+    ${title(`Fix the <em>Gram Sabha</em>`, `${esc(u.area)} · agree the date and place with the Gram Panchayat secretary first`)}
+    ${ready.length ? `<form id="gsf" class="gs-form">
+      <section class="card stack" style="gap:14px">
+        <span class="label">1 · When and where</span>
+        <div class="gs-2"><div class="field"><label for="gd">Date</label><div class="input"><input id="gd" type="date" required min="${isoDay(new Date(Date.now() + 864e5))}" value="${isoDay(sun)}"></div></div>
+          <div class="field"><label for="gt">Time</label><div class="input"><input id="gt" type="time" required value="10:00"></div></div></div>
+        <div class="field"><label for="gp">Place</label><div class="input"><input id="gp" required maxlength="120" value="${esc((last && last.place) || u.area + ' Panchayat office')}"></div>
+          <div class="chips gs-chips">${['Panchayat office', 'Government school', 'Community hall'].map(x => `<button type="button" class="chip" data-place="${esc(u.area + ' ' + x)}">${x}</button>`).join('')}</div></div>
+      </section>
+      <section class="card stack" style="gap:14px">
+        <span class="label">2 · Convened by the Gram Panchayat</span>
+        <div class="field"><label for="gs">Gram Panchayat secretary</label><div class="input"><input id="gs" required maxlength="60" placeholder="Name of the secretary" value="${esc((last && last.secretary) || '')}"></div></div>
+        <div class="field"><label for="ga">Adults on the Gram Sabha list</label><div class="input"><input id="ga" type="number" min="2" required placeholder="From the voter list" value="${(last && last.adults) || ''}"></div></div>
+        <p class="gs-q" id="gq"></p>
+      </section>
+      <section class="card stack" style="gap:12px">
+        <span class="label">3 · Claims on the agenda</span>
+        <div class="gs-claims">${ready.map(c => `<label class="gs-pick"><input type="checkbox" value="${c.id}" ${pre.includes(c.id) ? 'checked' : ''}><span class="gs-claim-m"><b>${esc(c.id)} · ${esc(c.name)}</b><span>${c.areaAcres ? c.areaAcres + ' acres · ' : ''}${esc((c.crops || []).join(', '))}${c.years ? ' · ' + c.years + ' years' : ''}</span><span>Witnesses: ${c.witnesses.map(w => esc(w.name)).join(', ') || '—'}</span></span></label>`).join('')}</div>
+        <div class="gs-tell" id="gtell"></div>
+      </section>
+      <div id="gerr" class="error hidden"></div>
+      <div class="gs-submit"><a class="btn ghost" href="#/gramsabha">Cancel</a><button class="btn accent lg">${icon('phone', '#FBF7EE', 16, 2)}Fix date &amp; tell everyone</button></div>
+    </form>` : `<section class="card"><p style="margin:0">No claims are ready for the Gram Sabha yet. Claims come here after the field visit.</p></section>`}`);
+  const form = $('#gsf', app); if (!form) return;
+  const picked = () => $$('.gs-pick input:checked', app).map(x => x.value);
+  const upd = () => {
+    const a = +$('#ga', app).value;
+    $('#gq', app).innerHTML = a >= 2 ? `${icon('users', '#1E3B2C', 15, 2)}<span>Quorum: at least <b>${Math.ceil(a / 2)}</b> of ${a} adults must come, and one-third of those present must be women.</span>` : `${icon('users', '#8A7F68', 15, 2)}<span>Enter the number of adults to see the quorum.</span>`;
+    const cs = ready.filter(c => picked().includes(c.id));
+    $('#gtell', app).innerHTML = cs.length ? `${icon('out', '#B4471F', 15, 2)}<span><b>Who will be told now</b>${cs.map(c => `${esc(c.name)} (call + SMS)${c.witnesses.length ? ', ' + c.witnesses.map(w => esc(w.name)).join(', ') + ' (SMS)' : ''}`).join(' · ')}</span>` : '';
+  };
+  $$('input', form).forEach(i => i.addEventListener('input', upd)); upd();
+  $$('[data-place]', app).forEach(b => b.onclick = () => { $('#gp', app).value = b.dataset.place; });
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const err = $('#gerr', app); err.classList.add('hidden');
+    try {
+      const r = await api('POST', '/api/gramsabhas', { date: `${$('#gd', app).value}T${$('#gt', app).value}:00+05:30`, place: $('#gp', app).value, secretary: $('#gs', app).value, adults: +$('#ga', app).value, agenda: picked() });
+      toast('Gram Sabha fixed. Families are being called and witnesses get an SMS.');
+      VS.go('#/gramsabha/' + r.meeting.id);
+    } catch (x) { err.textContent = x.message; err.classList.remove('hidden'); }
+  };
+}, { roles: ['frc'] });
+
+VS.route('/gramsabha/:id', async (app, params, id) => {
+  const u = VS.state.user;
+  const label = u.role === 'frc' ? 'Gram Sabha' : u.role === 'admin' ? 'Admin' : 'Review queue';
+  app.innerHTML = VS.officerShell(label, '<p class="muted">Loading…</p>');
+  const { meeting: m, ready } = await api('GET', '/api/gramsabhas/' + encodeURIComponent(id));
+  const isFrc = u.role === 'frc';
+  const open = m.status === 'scheduled';
+  const who = {};
+  m.claims.forEach(c => { who[c.phone] = c.name + ' · family'; c.witnesses.forEach(w => { who[w.phone] = w.name + ' · witness'; }); });
+  const live = m.claims.filter(c => c.stage === 4 && c.status === 'active');
+  const result = cid => (m.results || []).find(r => r.claimId === cid);
+  const st = GS_STATUS[m.status];
+  const acts = [
+    `<button class="btn ghost" id="notice">${icon('doc', '#1E3B2C', 16, 2)}Meeting notice</button>`,
+    m.status === 'held' ? `<button class="btn primary" id="resol">${icon('doc', '#FBF7EE', 16, 2)}Resolution</button>` : '',
+    isFrc && open ? `<button class="btn ghost" id="move">${icon('cal', '#1E3B2C', 16, 2)}Move date</button>` : '',
+    isFrc && m.status === 'adjourned' ? `<a class="btn accent" href="#/gramsabha/new">${icon('cal', '#FBF7EE', 16, 2)}Fix a new date</a>` : ''
+  ].join('');
+  app.innerHTML = VS.officerShell(label, `
+    <a class="backlink" href="${isFrc ? '#/gramsabha' : 'javascript:history.back()'}">${icon('back', '#1E3B2C', 16, 2)}${isFrc ? 'Gram Sabha' : 'Back'}</a>
+    <header class="cp-head">
+      <div style="min-width:0">${title(`Gram Sabha <em>${esc(fmt.short(m.date))}</em> <span class="spill ${st[1]} big"><i></i>${st[0]}</span>`, `${esc(m.village)} · ${esc(gsWhen(m.date))} · ${esc(m.place)} · <span class="mono">${esc(m.id)}</span>`)}</div>
+      <div class="cp-acts">${acts}</div>
+    </header>
+    <div class="gs-page">
+      <div class="gs-col">
+        <section class="card"><span class="label">The meeting</span>
+          <div class="grid-kv gs-kv">
+            ${kv('Date and time', esc(gsWhen(m.date)))}${kv('Place', esc(m.place))}
+            ${kv('Convened by', esc(m.convenedBy) + ' · secretary ' + esc(m.secretary))}${kv('Fixed by', esc(m.fixedBy) + ' · ' + fmt.date(m.createdAt))}
+            ${kv('Adults on the list', m.adults)}${kv('Quorum needed', `${m.quorumNeed} adults, one-third of those present women`)}
+          </div>
+          ${m.moves.length ? `<p class="small muted" style="margin:10px 0 0">${m.moves.map(x => `Moved from ${esc(fmt.dt(x.from))}${x.reason ? ' (' + esc(x.reason) + ')' : ''}`).join(' · ')}</p>` : ''}
+        </section>
+        <section class="card"><div class="between"><span class="label">Agenda</span>${pill(m.agenda.length + ' claim' + (m.agenda.length === 1 ? '' : 's'), 'neutral')}</div>
+          <div class="gs-claims">${m.claims.map((c, i) => { const r = result(c.id); return `<a class="gs-claim" href="#/case/${c.id}"><span class="gs-n">${i + 1}</span><span class="gs-claim-m"><b>${esc(c.id)} · ${esc(c.name)}</b><span>Individual land · ${c.areaAcres ? c.areaAcres + ' acres walked by ' + esc(c.fieldOfficer || 'field officer') : 'not measured'} · ${c.years} years</span><span>Witnesses: ${c.witnesses.map(w => esc(w.name)).join(', ') || '—'}${c.sealOk ? ' · records sealed' : ' · ⚠ record changed'}</span></span>
+            ${r ? pill(`${r.decision === 'approved' ? 'Approved' : 'Not approved'} · ${r.votesFor}–${r.votesAgainst}`, r.decision === 'approved' ? 'green' : 'red') : icon('arrow', '#B9AE96', 15, 2)}</a>`; }).join('')}</div>
+          ${isFrc && open && ready.length ? `<div class="gs-addrow"><span class="small muted">${ready.length} more claim${ready.length === 1 ? ' is' : 's are'} ready:</span>${ready.map(c => `<button class="btn ghost sm" data-add="${c.id}">+ ${esc(c.id)} · ${esc(c.name)}</button>`).join('')}</div>` : ''}
+        </section>
+        <section class="card"><div class="between"><span class="label">Who was told</span>${pill(m.notices.length + ' message' + (m.notices.length === 1 ? '' : 's'), 'neutral')}</div>
+          ${m.notices.length ? `<ul class="gs-told">${m.notices.map(n => `<li>${ico(n.kind === 'call' ? 'out' : 'sms', n.kind === 'call' ? 'terracotta' : 'forest', 15)}<span><b>${esc(who[n.phone] || fmt.phone(n.phone))}</b><span>${n.kind === 'call' ? 'Call' : 'SMS'} · ${esc(n.reason)} · ${fmt.dt(n.at)}</span></span></li>`).join('')}</ul>` : '<p class="small muted">No one has been told yet.</p>'}
+        </section>
+      </div>
+      <div class="gs-col">
+        ${open && isFrc ? `<section class="card gs-rec"><span class="label" style="color:var(--terra)">Record the meeting</span>
+          ${m.canRecord ? '' : `<p class="small muted" style="margin:6px 0 0">Fill this in at the meeting on ${esc(fmt.date(m.date))}.</p>`}
+          <form id="hold" class="stack" style="gap:14px;margin-top:8px">
+            <div class="gs-2"><div class="field"><label for="hp">Adults present</label><div class="input"><input id="hp" type="number" min="0" max="${m.adults}" required></div></div>
+              <div class="field"><label for="hw">Women present</label><div class="input"><input id="hw" type="number" min="0" required></div></div></div>
+            <ul class="gs-checks" id="hq"></ul>
+            ${live.map(c => `<div class="gs-vote" data-c="${c.id}">
+              <div class="between"><b>${esc(c.id)} · ${esc(c.name)}</b><span data-res></span></div>
+              <label class="gs-tick"><input type="checkbox" data-cp checked> ${esc(c.name)} or the family is present</label>
+              <div class="gs-2"><div class="field"><label>Votes for</label><div class="input"><input type="number" min="0" data-vf></div></div><div class="field"><label>Votes against</label><div class="input"><input type="number" min="0" data-va value="0"></div></div></div>
+              <div class="field hidden" data-rw><label>Reason the Gram Sabha gave</label><textarea class="ta" data-rs placeholder="The family will hear this on their call"></textarea></div>
+            </div>`).join('')}
+            <div id="herr" class="error hidden"></div>
+            <div class="gs-submit"><button type="button" class="btn ghost" id="adjourn">Adjourn: not enough people</button><button class="btn primary lg" ${m.canRecord ? '' : 'disabled'}>${icon('check', '#FBF7EE', 16, 2)}Save resolution &amp; call families</button></div>
+          </form></section>` : ''}
+        ${m.status === 'held' ? `<section class="card gs-done"><div class="between"><span class="label">Resolution ${esc(m.resolutionNo)}</span>${pill('Quorum met', 'green', 'check')}</div>
+          <div class="gs-facts"><div><b>${m.attendance.present}</b><span>Of ${m.adults} adults came</span></div><div><b>${m.attendance.women}</b><span>Women</span></div><div><b>${m.attendance.claimantsPresent}/${m.results.length}</b><span>Claimants present</span></div></div>
+          ${m.results.map(r => { const c = m.claims.find(x => x.id === r.claimId) || {}; return `<div class="gs-resrow"><span><b>${esc(r.claimId)} · ${esc(c.name || '')}</b><span>${r.votesFor} for · ${r.votesAgainst} against${r.reason ? ' · ' + esc(r.reason) : ''}</span></span>${pill(r.decision === 'approved' ? 'Approved' : 'Not approved', r.decision === 'approved' ? 'green' : 'red', r.decision === 'approved' ? 'check' : 'x')}</div>`; }).join('')}
+          <p class="small muted" style="margin:10px 0 0">Recorded ${esc(fmt.dt(m.heldAt))}. Each decision is sealed in the ledger. Approved claims went to the Sub-Divisional Level Committee.</p></section>` : ''}
+        ${m.status === 'adjourned' ? `<section class="card gs-done"><span class="label">Adjourned</span><p style="margin:6px 0 0">Only ${m.attendance.present} of ${m.adults} adults came (${m.quorumNeed} needed). The village could not vote, and every family was called. ${isFrc ? 'Fix a new date with the Gram Panchayat secretary.' : ''}</p></section>` : ''}
+        ${open && !isFrc ? `<section class="card"><span class="label">Coming up</span><p class="small muted" style="margin:6px 0 0">The FRC member records attendance and the vote at the meeting.</p></section>` : ''}
+      </div>
+    </div>`);
+
+  $('#notice', app).onclick = () => VS.openDocument(VS.gsDocument(m, 'notice'), `${m.id}_Gram-Sabha-notice`, 'Notice board · read out · preview');
+  const rs = $('#resol', app); if (rs) rs.onclick = () => VS.openDocument(VS.gsDocument(m, 'resolution'), `${m.resolutionNo}_Gram-Sabha-resolution`, 'Decisions sealed in the ledger · preview');
+  $$('[data-add]', app).forEach(b => b.onclick = async () => { try { await api('POST', `/api/gramsabhas/${m.id}/add`, { claimId: b.dataset.add }); toast('Added. The family is being called with the date.'); VS.render(); } catch (e) { toast(e.message, true); } });
+  const mv = $('#move', app);
+  if (mv) mv.onclick = () => modal(`<h2 class="h" style="margin:0">Move the Gram Sabha</h2>
+      <p class="small muted" style="margin:6px 0 12px">Agree the new date with ${esc(m.secretary)} first. Every family is called again and witnesses get an SMS.</p>
+      <div class="gs-2"><div class="field"><label for="md">New date</label><div class="input"><input id="md" type="date" min="${isoDay(new Date(Date.now() + 864e5))}" value="${isoDay(new Date(m.date))}"></div></div>
+        <div class="field"><label for="mt">Time</label><div class="input"><input id="mt" type="time" value="${new Date(m.date).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })}"></div></div></div>
+      <div class="field" style="margin-top:10px"><label for="mp">Place</label><div class="input"><input id="mp" value="${esc(m.place)}"></div></div>
+      <div class="field" style="margin-top:10px"><label for="mr">Why is it moving?</label><textarea class="ta" id="mr" placeholder="e.g. Clashes with the temple festival"></textarea></div>
+      <div id="merr" class="error hidden"></div>
+      <div class="frc-btns" style="margin-top:12px"><button class="btn ghost" data-close>Cancel</button><button class="btn accent" id="go">Move &amp; tell everyone</button></div>`, (md, close) => {
+      $('#go', md).onclick = async () => {
+        try { await api('POST', `/api/gramsabhas/${m.id}/move`, { date: `${$('#md', md).value}T${$('#mt', md).value}:00+05:30`, place: $('#mp', md).value, reason: $('#mr', md).value }); close(); toast('Moved. Everyone is being told the new date.'); VS.render(); }
+        catch (e) { $('#merr', md).textContent = e.message; $('#merr', md).classList.remove('hidden'); }
+      };
+    });
+  const form = $('#hold', app);
+  if (!form) return;
+  const num = el => el.value === '' ? NaN : +el.value;
+  const check = () => {
+    const p = num($('#hp', app)), w = num($('#hw', app));
+    const rows = $$('.gs-vote', app);
+    const cp = rows.filter(r => $('[data-cp]', r).checked).length;
+    const needW = Math.ceil((p || 0) / 3);
+    const items = [
+      [p >= m.quorumNeed, `At least ${m.quorumNeed} of ${m.adults} adults present${p >= 0 ? ` · ${p} came` : ''}`],
+      [p > 0 && w >= needW, `One-third of those present are women${p > 0 ? ` · need ${needW}${w >= 0 ? ', ' + w + ' came' : ''}` : ''}`],
+      [cp * 2 >= rows.length, `At least half of the claimants present · ${cp} of ${rows.length}`]
+    ];
+    $('#hq', app).innerHTML = items.map(([ok, t]) => `<li class="${ok ? 'ok' : ''}">${icon(ok ? 'check' : 'x', ok ? '#1E7A46' : '#B4471F', 15, 2.4)}<span>${esc(t)}</span></li>`).join('');
+    rows.forEach(r => {
+      const vf = num($('[data-vf]', r)), va = num($('[data-va]', r));
+      const has = vf >= 0 && va >= 0 && vf + va > 0;
+      const ok = has && vf > va;
+      $('[data-res]', r).innerHTML = has ? pill(ok ? 'Approved by majority' : 'Not approved', ok ? 'green' : 'red') : '<span class="small muted">Enter the vote</span>';
+      $('[data-rw]', r).classList.toggle('hidden', !has || ok);
+    });
+    return items.every(x => x[0]);
+  };
+  $$('input', form).forEach(i => i.addEventListener('input', check)); check();
+  const err = x => { $('#herr', app).textContent = x; $('#herr', app).classList.remove('hidden'); };
+  form.onsubmit = async e => {
+    e.preventDefault(); $('#herr', app).classList.add('hidden');
+    const results = $$('.gs-vote', app).map(r => ({ claimId: r.dataset.c, claimantPresent: $('[data-cp]', r).checked, votesFor: num($('[data-vf]', r)), votesAgainst: num($('[data-va]', r)), reason: $('[data-rs]', r).value }));
+    try { await api('POST', `/api/gramsabhas/${m.id}/held`, { present: num($('#hp', app)), women: num($('#hw', app)), results }); toast('Resolution saved and sealed. Families are being called now.'); VS.render(); }
+    catch (x) { err(x.message); }
+  };
+  $('#adjourn', app).onclick = () => {
+    const p = num($('#hp', app)), w = num($('#hw', app));
+    if (!(p >= 0)) return err('Enter how many adults came, then adjourn.');
+    modal(`<h2 class="h" style="margin:0">Adjourn the meeting?</h2><p class="small muted" style="margin:6px 0 12px">${p} of ${m.adults} came. The village cannot vote today. Every family is called and told this is not a rejection. You then fix a new date.</p>
+      <div class="frc-btns"><button class="btn ghost" data-close>Cancel</button><button class="btn accent" id="go">Adjourn &amp; call families</button></div>`, (md, close) => {
+      $('#go', md).onclick = async () => { try { await api('POST', `/api/gramsabhas/${m.id}/adjourn`, { present: p, women: w >= 0 ? w : 0 }); close(); toast('Adjourned. Families are being called.'); VS.render(); } catch (x) { close(); err(x.message); } };
+    });
+  };
+}, { roles: ['frc', 'sdlc', 'dlc', 'admin'] });

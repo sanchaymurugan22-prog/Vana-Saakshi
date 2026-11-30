@@ -109,10 +109,33 @@ async function login(phone) {
 
   // 6. FRC records Gram Sabha (quorum check), then committees decide
   // (FRC member already signed in above)
-  await assert.rejects(api('POST', `/api/claims/${claimId}/gramsabha`, { decision: 'approved', present: 50, women: 10 }, frc), /Quorum/);
-  await api('POST', `/api/claims/${claimId}/gramsabha`, { decision: 'approved', present: 50, women: 20 }, frc);
-  const com = await login('9000000004');
-  await api('POST', `/api/claims/${claimId}/decision`, { outcome: 'approve' }, com);
+  const soon = new Date(Date.now() + 7 * 864e5).toISOString();
+  await assert.rejects(api('POST', '/api/gramsabhas', { date: new Date(Date.now() - 864e5).toISOString(), place: 'Sholur school', adults: 100, secretary: 'P. Raju', agenda: [claimId] }, frc), /future/);
+  await assert.rejects(api('POST', '/api/gramsabhas', { date: soon, place: 'Sholur school', adults: 100, secretary: 'P. Raju', agenda: [] }, frc), /agenda/);
+  const cbBefore = store.db.callbacks.length, smsBefore = store.db.sms.length;
+  const { meeting } = await api('POST', '/api/gramsabhas', { date: soon, place: 'Sholur school', adults: 100, secretary: 'P. Raju', agenda: [claimId] }, frc);
+  assert.strictEqual(store.db.callbacks.length, cbBefore + 1, 'family called with the date');
+  assert.strictEqual(store.db.sms.length, smsBefore + 3, 'SMS to family and both witnesses');
+  assert.ok(/Gram Sabha/.test(store.db.callbacks[store.db.callbacks.length - 1].message));
+  await assert.rejects(api('POST', '/api/gramsabhas', { date: soon, place: 'x school', adults: 100, secretary: 'P. Raju', agenda: [claimId] }, frc), /already fixed/);
+  const famView = await api('GET', '/api/my/claims', null, fam);
+  assert.strictEqual(famView.claims.find(x => x.id === claimId).gsMeeting.id, meeting.id, 'family sees the meeting');
+  await api('POST', `/api/gramsabhas/${meeting.id}/move`, { date: new Date(Date.now() + 9 * 864e5).toISOString(), place: 'Sholur Panchayat office', reason: 'Festival' }, frc);
+  console.log('✓ Gram Sabha fixed and moved:', meeting.id);
+  const vote = (vf, va, cp = true) => ({ results: [{ claimId, claimantPresent: cp, votesFor: vf, votesAgainst: va }] });
+  await assert.rejects(api('POST', `/api/gramsabhas/${meeting.id}/held`, Object.assign({ present: 40, women: 20 }, vote(30, 5)), frc), /at least 50/);
+  await assert.rejects(api('POST', `/api/gramsabhas/${meeting.id}/held`, Object.assign({ present: 60, women: 10 }, vote(50, 5)), frc), /women/);
+  await assert.rejects(api('POST', `/api/gramsabhas/${meeting.id}/held`, Object.assign({ present: 60, women: 25 }, vote(50, 5, false)), frc), /half of the claimants/);
+  await assert.rejects(api('POST', `/api/gramsabhas/${meeting.id}/held`, Object.assign({ present: 60, women: 25 }, vote(50, 20)), frc), /More votes/);
+  await api('POST', `/api/gramsabhas/${meeting.id}/held`, Object.assign({ present: 60, women: 25 }, vote(52, 3)), frc);
+  c = store.findClaim(claimId);
+  assert.strictEqual(c.stage, 5); assert.strictEqual(c.gramSabha.votesFor, 52);
+  assert.ok(require('../lib/ledger').verifyClaim(store.db, c).ok, 'resolution sealed');
+  console.log('✓ Gram Sabha quorum checks + resolution sealed: 52 for, 3 against');
+  const sdlc = await login('9000000007'), com = await login('9000000004');
+  await assert.rejects(api('POST', `/api/claims/${claimId}/decision`, { outcome: 'approve' }, com), /Sub-Divisional/);
+  await api('POST', `/api/claims/${claimId}/decision`, { outcome: 'approve' }, sdlc);
+  await assert.rejects(api('POST', `/api/claims/${claimId}/decision`, { outcome: 'approve' }, sdlc), /District Level/);
   assert.strictEqual(store.findClaim(claimId).stage, 6);
 
   // 7. Tampering is caught and blocks approval until restored

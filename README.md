@@ -24,7 +24,8 @@ Under the Forest Rights Act, families who have farmed forest land since before 2
 | **Witness (village elder)** | Toll-free call only | Give a statement for a claim. The AI asks questions **without revealing the answers** and scores how well they match |
 | **FRC member** | Web app | Sees the village's claims as they arrive, records the Gram Sabha decision (with quorum check) |
 | **Field officer** | Web app on a phone | Fixes the visit date (the family is called automatically), walks the boundary with GPS, checks witnesses in person |
-| **Committee officer** | Web app | Reviews evidence, witness scores and the tamper check, then decides. Approval is **locked** if a record was changed |
+| **SDLC officer** | Web app | Sub-Divisional Level Committee: checks the Gram Sabha resolution and the evidence, then passes the claim to the DLC, sends it back, or rejects it |
+| **DLC officer** | Web app | District Level Committee: gives the final decision. Approval is **locked** if a record was changed |
 | **Admin** | Web app | Creates officer accounts (Officer ID checked against the department list) and can switch them off |
 
 ### The claim process
@@ -78,7 +79,8 @@ The story so far: Sanchay from Sholur called the toll-free line and filed claim 
 | New family | Create an account with any number |
 | FRC member (Sholur) | 90000 00002 |
 | Field officer | 90000 00003 |
-| Committee officer | 90000 00004 |
+| SDLC officer | 90000 00007 |
+| DLC officer | 90000 00004 |
 | Admin | 90000 00001 |
 
 **Create account is for families only.** Officers can't register themselves: the admin creates their account and gives them their sign-in number. New families also get an account automatically the first time they call. To start fresh: `npm run reset`.
