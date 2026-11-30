@@ -19,21 +19,30 @@ const sealPill = ok => ok ? pill('Verified', 'green', 'check') : pill('Tampered'
 const statBox = (n, l, cls = '', color) => `<div class="${cls}"><span class="label">${l}</span><p class="n" ${color ? `style="color:${color}"` : ''}>${n}</p></div>`;
 
 // mini SVG map of a boundary
-// ---------- Real map: satellite or street tiles with the GPS boundary drawn on top
+// ---------- Real map (Google-style): street map or satellite with labels, zoom and drag,
+// with the GPS boundary drawn on top
 const TILE = {
+  map: (z, x, y) => `https://${'abcd'[(x + y) % 4]}.basemaps.cartocdn.com/rastertiles/voyager/${z}/${x}/${y}@2x.png`,
   sat: (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`,
-  map: (z, x, y) => `https://tile.openstreetmap.org/${z}/${x}/${y}.png`
+  roads: (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/${z}/${y}/${x}`,
+  places: (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/${z}/${y}/${x}`
 };
-const TILE_CREDIT = { sat: 'Imagery © Esri, Maxar, Earthstar Geographics', map: '© OpenStreetMap contributors' };
+const TILE_CREDIT = { sat: 'Imagery © Esri, Maxar, Earthstar Geographics · Labels © Esri', map: '© OpenStreetMap contributors © CARTO' };
 VS.mapLayer = () => { try { return localStorage.getItem('vs.mapLayer') === 'map' ? 'map' : 'sat'; } catch (e) { return 'sat'; } };
 const merc = (lat, lng, z) => {
   const n = 256 * Math.pow(2, z), s = Math.sin(lat * Math.PI / 180);
   return [(lng + 180) / 360 * n, (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n];
 };
-function boundarySVG(points, opts = {}) {
-  const pts = points || [];
-  const W = 760, H = 520, layer = opts.layer || VS.mapLayer();
-  // centre and zoom: fit the boundary, or show the village
+const unmerc = (x, y, z) => {
+  const n = 256 * Math.pow(2, z);
+  return [Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n))) * 180 / Math.PI, x / n * 360 - 180];
+};
+VS._maps = {};
+let mapSeq = 0;
+const MW = 760, MH = 520;
+
+// fits the view: the boundary if there is one, otherwise the village
+function mapView(pts, opts) {
   let cLat, cLng, z;
   if (pts.length) {
     const lats = pts.map(p => p[0]), lngs = pts.map(p => p[1]);
@@ -41,30 +50,38 @@ function boundarySVG(points, opts = {}) {
     z = 19;
     while (z > 14) {
       const a = merc(Math.max(...lats), Math.min(...lngs), z), b = merc(Math.min(...lats), Math.max(...lngs), z);
-      if (b[0] - a[0] <= W - 420 && b[1] - a[1] <= H - 300) break;
+      if (b[0] - a[0] <= MW - 420 && b[1] - a[1] <= MH - 300) break;
       z--;
     }
     if (pts.length < 3) z = Math.min(z, 18);
   } else { [cLat, cLng] = opts.center || [11.4833, 76.6560]; z = 16; }
-  z = Math.min(z, layer === 'sat' ? 18 : 19);
+  return { cLat, cLng, z: Math.min(z, 18) };
+}
+
+function mapSvg(pts, opts, view, layer, mid) {
+  const { cLat, cLng, z } = view;
   const [cx, cy] = merc(cLat, cLng, z);
-  const ox = cx - W / 2, oy = cy - H / 2;
-  // tiles covering the view
-  let tiles = '';
-  for (let tx = Math.floor(ox / 256) - 1; tx <= Math.floor((ox + W) / 256) + 1; tx++) {
-    for (let ty = Math.floor(oy / 256) - 1; ty <= Math.floor((oy + H) / 256) + 1; ty++) {
-      if (ty < 0 || ty >= Math.pow(2, z)) continue;
-      tiles += `<image class="rt" data-z="${z}" data-x="${tx}" data-y="${ty}" href="${TILE[layer](z, tx, ty)}" x="${(tx * 256 - ox).toFixed(1)}" y="${(ty * 256 - oy).toFixed(1)}" width="256.6" height="256.6" preserveAspectRatio="none"/>`;
+  const ox = cx - MW / 2, oy = cy - MH / 2;
+  const tile = (fn, cls) => {
+    let out = '';
+    for (let tx = Math.floor(ox / 256) - 1; tx <= Math.floor((ox + MW) / 256) + 1; tx++) {
+      for (let ty = Math.floor(oy / 256) - 1; ty <= Math.floor((oy + MH) / 256) + 1; ty++) {
+        if (ty < 0 || ty >= Math.pow(2, z)) continue;
+        out += `<image class="${cls}" data-z="${z}" data-x="${tx}" data-y="${ty}" href="${fn(z, tx, ty)}" x="${(tx * 256 - ox).toFixed(1)}" y="${(ty * 256 - oy).toFixed(1)}" width="256.6" height="256.6" preserveAspectRatio="none"/>`;
+      }
     }
-  }
-  let body = `<rect width="${W}" height="${H}" fill="#CFC8B2"/><g class="rtiles">${tiles}</g>`;
+    return out;
+  };
+  let body = `<rect width="${MW}" height="${MH}" fill="${layer === 'sat' ? '#3B4A36' : '#F1EEE8'}"/>
+    <g class="rtiles">${tile(TILE[layer], 'rt')}</g>
+    <g class="rlabels" ${layer === 'sat' ? '' : 'style="display:none"'}>${layer === 'sat' ? tile(TILE.roads, 'rl') + tile(TILE.places, 'rl') : ''}</g>`;
   if (pts.length) {
     const xy = pts.map(([la, ln]) => { const [x, y] = merc(la, ln, z); return [+(x - ox).toFixed(1), +(y - oy).toFixed(1)]; });
     const poly = xy.map(p => p.join(',')).join(' ');
     const closed = opts.closed !== false && pts.length >= 3;
     body += closed
-      ? `<polygon points="${poly}" fill="#F2C46D" fill-opacity=".22" stroke="#FFFFFF" stroke-width="7" stroke-linejoin="round" stroke-opacity=".9"/><polygon points="${poly}" fill="none" stroke="#E8833A" stroke-width="3.5" stroke-linejoin="round"/>`
-      : `<polyline points="${poly}" fill="none" stroke="#FFFFFF" stroke-width="7" stroke-linejoin="round" stroke-linecap="round" stroke-opacity=".9"/><polyline points="${poly}" fill="none" stroke="#E8833A" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="${opts.live ? '0' : '8 6'}"/>`;
+      ? `<polygon points="${poly}" fill="#F2C46D" fill-opacity=".25" stroke="#FFFFFF" stroke-width="7" stroke-linejoin="round" stroke-opacity=".9"/><polygon points="${poly}" fill="none" stroke="#E8833A" stroke-width="3.5" stroke-linejoin="round"/>`
+      : `<polyline points="${poly}" fill="none" stroke="#FFFFFF" stroke-width="7" stroke-linejoin="round" stroke-linecap="round" stroke-opacity=".9"/><polyline points="${poly}" fill="none" stroke="#E8833A" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>`;
     body += xy.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="4.5" fill="#FFFFFF" stroke="#B4471F" stroke-width="2"/>`).join('');
     const [lx, ly] = xy[xy.length - 1];
     if (opts.live) body += `<circle cx="${lx}" cy="${ly}" r="22" fill="#1A73E8" fill-opacity=".2"/><circle cx="${lx}" cy="${ly}" r="9" fill="#1A73E8" stroke="#FFFFFF" stroke-width="3"/>`;
@@ -72,17 +89,76 @@ function boundarySVG(points, opts = {}) {
       const mx = xy.reduce((s, p) => s + p[0], 0) / xy.length, my = xy.reduce((s, p) => s + p[1], 0) / xy.length;
       body += `<g transform="translate(${mx.toFixed(1)},${my.toFixed(1)})"><rect x="-62" y="-20" width="124" height="40" rx="20" fill="#16301F" fill-opacity=".88"/><text y="7" text-anchor="middle" font-family="Inter, sans-serif" font-size="18" font-weight="700" fill="#FBF7EE">${opts.acres} acres</text></g>`;
     }
-  } else {
-    body += `<g transform="translate(${W / 2},${H / 2})"><rect x="-220" y="-22" width="440" height="44" rx="22" fill="#16301F" fill-opacity=".82"/><text y="6" text-anchor="middle" font-family="Inter, sans-serif" font-size="16" fill="#FBF7EE">Walk the edge of the field to draw the boundary</text></g>`;
+  } else if (!opts.quiet) {
+    // a red pin on the village, like a map search result
+    body += `<g transform="translate(${MW / 2},${MH / 2})"><path d="M0 0C-4 -10 -14 -16 -14 -28A14 14 0 1 1 14 -28C14 -16 4 -10 0 0Z" fill="#EA4335" stroke="#B3261E" stroke-width="1.5"/><circle cy="-28" r="5" fill="#7A1A14"/></g>
+      <g transform="translate(${MW / 2},${MH / 2 + 34})"><rect x="-190" y="-18" width="380" height="36" rx="18" fill="#16301F" fill-opacity=".86"/><text y="5" text-anchor="middle" font-family="Inter, sans-serif" font-size="14" fill="#FBF7EE">Walk the edge of the field to draw the boundary</text></g>`;
   }
-  const mpp = 156543.03392 * Math.cos(cLat * Math.PI / 180) / Math.pow(2, z);
+  return `<svg class="rmap" data-mid="${mid}" data-layer="${layer}" viewBox="0 0 ${MW} ${MH}" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Map of the land boundary">${body}</svg>`;
+}
+
+function boundarySVG(points, opts = {}) {
+  const pts = points || [];
+  const layer = opts.layer || VS.mapLayer();
+  const mid = 'm' + (++mapSeq);
+  const view = mapView(pts, opts);
+  VS._maps[mid] = { pts, opts, view, layer };
+  const mpp = 156543.03392 * Math.cos(view.cLat * Math.PI / 180) / Math.pow(2, view.z);
   return `<div class="map-offline" hidden>${icon('globe', '#6B6250', 18, 2)}Map needs an internet connection. The boundary is still saved.</div>
-    <svg class="rmap" data-layer="${layer}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Map of the land boundary">${body}</svg>
-    <div class="map-layers" role="group" aria-label="Map type"><button type="button" data-maplayer="sat" class="${layer === 'sat' ? 'on' : ''}">Satellite</button><button type="button" data-maplayer="map" class="${layer === 'map' ? 'on' : ''}">Map</button></div>
+    ${mapSvg(pts, opts, view, layer, mid)}
+    <div class="map-layers" role="group" aria-label="Map type"><button type="button" data-maplayer="map" class="${layer === 'map' ? 'on' : ''}">Map</button><button type="button" data-maplayer="sat" class="${layer === 'sat' ? 'on' : ''}">Satellite</button></div>
+    <div class="map-zoom" role="group" aria-label="Zoom"><button type="button" data-mapzoom="1" aria-label="Zoom in">+</button><button type="button" data-mapzoom="-1" aria-label="Zoom out">−</button>${pts.length ? `<button type="button" data-mapfit aria-label="Show the whole boundary">${icon('land', '#3C4043', 16, 2)}</button>` : ''}</div>
     <div class="map-scale" data-mpp="${mpp.toFixed(4)}"><i></i><b></b></div>
     <div class="map-north" aria-hidden="true"><svg viewBox="-20 -20 40 40" width="38" height="38"><path d="M0 -13L6 4L0 0L-6 4Z" fill="#B4471F"/><text y="15" text-anchor="middle" font-family="Inter, sans-serif" font-size="9" font-weight="700" fill="#1B1A15">N</text></svg></div>
     <span class="map-credit">${TILE_CREDIT[layer]}</span>`;
 }
+
+// redraws one map after zoom, drag or a change of map type
+function redrawMap(box, change) {
+  const svg = box.querySelector('svg.rmap'); if (!svg) return;
+  const m = VS._maps[svg.dataset.mid]; if (!m) return;
+  Object.assign(m, change);
+  if (m.view.z > 19) m.view.z = 19;
+  if (m.view.z < 3) m.view.z = 3;
+  svg.outerHTML = mapSvg(m.pts, m.opts, m.view, m.layer, svg.dataset.mid);
+  const sc = box.querySelector('.map-scale');
+  if (sc) { sc.dataset.mpp = (156543.03392 * Math.cos(m.view.cLat * Math.PI / 180) / Math.pow(2, m.view.z)).toFixed(4); delete sc.dataset.done; fitMapScale(sc); }
+  const cr = box.querySelector('.map-credit'); if (cr) cr.textContent = TILE_CREDIT[m.layer];
+  box.querySelectorAll('[data-maplayer]').forEach(x => x.classList.toggle('on', x.dataset.maplayer === m.layer));
+}
+document.addEventListener('click', e => {
+  const box = e.target.closest('.map'); if (!box) return;
+  const svg = box.querySelector('svg.rmap'); const m = svg && VS._maps[svg.dataset.mid]; if (!m) return;
+  const lb = e.target.closest('[data-maplayer]'), zb = e.target.closest('[data-mapzoom]'), fb = e.target.closest('[data-mapfit]');
+  if (lb) { try { localStorage.setItem('vs.mapLayer', lb.dataset.maplayer); } catch (x) { /* ignore */ } redrawMap(box, { layer: lb.dataset.maplayer }); }
+  if (zb) redrawMap(box, { view: Object.assign({}, m.view, { z: m.view.z + Number(zb.dataset.mapzoom) }) });
+  if (fb) redrawMap(box, { view: mapView(m.pts, m.opts) });
+});
+// drag to move the map
+document.addEventListener('pointerdown', e => {
+  const svg = e.target.closest && e.target.closest('svg.rmap'); if (!svg) return;
+  const box = svg.closest('.map'), m = VS._maps[svg.dataset.mid]; if (!m) return;
+  const r = box.getBoundingClientRect(), k = Math.max(r.width / MW, r.height / MH);
+  const sx = e.clientX, sy = e.clientY;
+  let dx = 0, dy = 0;
+  svg.setPointerCapture && svg.setPointerCapture(e.pointerId);
+  box.classList.add('dragging');
+  const move = ev => { dx = ev.clientX - sx; dy = ev.clientY - sy; svg.style.transform = `translate(${dx}px, ${dy}px)`; };
+  const up = () => {
+    svg.removeEventListener('pointermove', move); svg.removeEventListener('pointerup', up); svg.removeEventListener('pointercancel', up);
+    box.classList.remove('dragging');
+    if (Math.abs(dx) + Math.abs(dy) < 4) { svg.style.transform = ''; return; }
+    const [cx, cy] = merc(m.view.cLat, m.view.cLng, m.view.z);
+    const [lat, lng] = unmerc(cx - dx / k, cy - dy / k, m.view.z);
+    redrawMap(box, { view: Object.assign({}, m.view, { cLat: lat, cLng: lng }) });
+  };
+  svg.addEventListener('pointermove', move); svg.addEventListener('pointerup', up); svg.addEventListener('pointercancel', up);
+});
+// if map tiles fail to load (no internet), say so instead of showing a blank box
+document.addEventListener('error', e => {
+  if (!(e.target instanceof SVGImageElement) || !e.target.classList.contains('rt')) return;
+  const box = e.target.closest('.map'); const n = box && box.querySelector('.map-offline'); if (n) n.hidden = false;
+}, true);
 // size the scale bar to what is actually visible (the map image is cropped to fit its box)
 function fitMapScale(el) {
   const box = el.closest('.map'), svg = box && box.querySelector('svg.rmap'); if (!svg) return;
@@ -102,20 +178,6 @@ new MutationObserver(muts => {
   requestAnimationFrame(() => document.querySelectorAll('.map-scale').forEach(fitMapScale));
 }).observe(document.documentElement, { childList: true, subtree: true });
 window.addEventListener('resize', () => document.querySelectorAll('.map-scale').forEach(fitMapScale));
-// if map tiles fail to load (no internet), say so instead of showing a blank box
-document.addEventListener('error', e => {
-  if (!(e.target instanceof SVGImageElement) || !e.target.classList.contains('rt')) return;
-  const box = e.target.closest('.map'); const n = box && box.querySelector('.map-offline'); if (n) n.hidden = false;
-}, true);
-// switch satellite / street map without redrawing the walk
-document.addEventListener('click', e => {
-  const b = e.target.closest('[data-maplayer]'); if (!b) return;
-  const layer = b.dataset.maplayer, box = b.closest('.map'); if (!box) return;
-  try { localStorage.setItem('vs.mapLayer', layer); } catch (x) { /* ignore */ }
-  box.querySelectorAll('image.rt').forEach(im => im.setAttribute('href', TILE[layer](im.dataset.z, im.dataset.x, im.dataset.y)));
-  box.querySelectorAll('[data-maplayer]').forEach(x => x.classList.toggle('on', x === b));
-  const cr = box.querySelector('.map-credit'); if (cr) cr.textContent = TILE_CREDIT[layer];
-});
 VS.boundarySVG = boundarySVG;
 
 function areaAcres(points) {
@@ -189,6 +251,7 @@ VS.route('/case/:id', async (app, params, id) => {
       ${s.at ? `<p class="sp-when">${icon('cal', '#8A7F68', 14, 2)}${s.state === 'current' ? 'Since ' : ''}${fmt.dt(s.at)}${s.by ? ' · ' + esc(s.by) : ''}</p>` : ''}
       <p class="sp-sum">${esc(s.summary)}</p>
       ${s.points.length ? `<ul class="sp-points">${s.points.map(x => `<li>${icon('check', '#1E7A46', 15, 2.2)}<span>${esc(x)}</span></li>`).join('')}</ul>` : ''}
+      ${i === 3 && (c.fieldVisit.photos || []).filter(Boolean).length ? `<h3 class="cd-h">Photos from the visit</h3><div class="fv-photos">${c.fieldVisit.photos.filter(Boolean).map((u, k) => `<a href="${esc(u)}" target="_blank" rel="noopener" aria-label="Open photo ${k + 1}"><img src="${esc(u)}" alt="Field visit photo ${k + 1}" loading="lazy"></a>`).join('')}</div>` : ''}
       ${calls.length ? `<h3 class="cd-h">Calls in this step</h3><div class="sp-calls">${calls.map(cl => `<button class="sp-call" data-call="${cl.id}">
           ${ico(cl.direction === 'out' ? 'out' : cl.kind === 'witness' ? 'users' : 'in', cl.direction === 'out' ? 'terracotta' : 'forest', 18)}
           <span class="sp-call-m"><b>${esc(cl.summary)}</b><span>${fmt.dt(cl.at)} · ${fmt.dur(cl.durationSec)} · ${esc(OFF_KIND[cl.kind] || 'Call')}${cl.docNo ? ' · ' + cl.docNo : ''}</span></span>
@@ -672,8 +735,8 @@ VS.route('/review/:id', async (app, params, id) => {
           ${(w.flags || []).length ? `<p class="small" style="color:#8A5A12;margin:8px 0 0">⚑ ${w.flags.map(esc).join(' · ')}</p>` : ''}</details>`).join('') || '<p class="small muted">No witnesses yet.</p>'}
         ${c.witnesses.length && c.witnesses.every(w => !(w.flags || []).length) ? '<p class="small muted" style="margin:10px 0 0">No red flags: different phones and households, all from the village.</p>' : ''}</section>
       <section class="card" style="padding:0;overflow:hidden"><div style="padding:18px 20px 8px"><span class="label">Field report${c.fieldVisit.officer ? ' · ' + esc(c.fieldVisit.officer) : ''}</span></div>
-        ${c.fieldVisit.status === 'done' ? `<div class="map" style="min-height:170px">${boundarySVG(c.fieldVisit.boundary, { acres: c.fieldVisit.areaAcres })}</div>
-          <div style="padding:6px 20px 16px">${kv('Boundary walked', c.fieldVisit.areaAcres + ' acres · ' + c.fieldVisit.boundary.length + ' GPS points')}${kv('Photos', c.fieldVisit.photos.length + ' geo-tagged')}${gs ? kv('Gram Sabha', `${gs.decision === 'approved' ? 'Approved' : 'Not approved'} ${fmt.date(gs.date)} · ${gs.present} present (${gs.women} women) · quorum met`) : ''}</div>`
+        ${c.fieldVisit.status === 'done' ? `<div class="map" style="min-height:300px">${boundarySVG(c.fieldVisit.boundary, { acres: c.fieldVisit.areaAcres })}</div>
+          <div style="padding:6px 20px 16px">${kv('Boundary walked', c.fieldVisit.areaAcres + ' acres · ' + c.fieldVisit.boundary.length + ' GPS points')}${kv('Photos', c.fieldVisit.photos.length + ' geo-tagged')}${c.fieldVisit.photos.length ? `<div class="fv-photos">${c.fieldVisit.photos.filter(Boolean).map((u, i) => `<a href="${esc(u)}" target="_blank" rel="noopener" aria-label="Open photo ${i + 1}"><img src="${esc(u)}" alt="Field visit photo ${i + 1}" loading="lazy"></a>`).join('')}</div>` : ''}${gs ? kv('Gram Sabha', `${gs.decision === 'approved' ? 'Approved' : 'Not approved'} ${fmt.date(gs.date)} · ${gs.present} present (${gs.women} women) · quorum met`) : ''}</div>`
         : `<p class="small muted" style="padding:0 20px 16px">${c.fieldVisit.status === 'scheduled' ? 'Visit fixed for ' + fmt.dt(c.fieldVisit.date) : 'No field visit yet.'}</p>`}</section>
     </div>
     <div class="row" style="align-items:stretch">

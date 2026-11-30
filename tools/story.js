@@ -20,7 +20,7 @@ const seed = require('../lib/seed');
 seed.build = seed.buildClean;
 const store = require('../lib/store');
 const api = require('../lib/api');
-api.configure({ demo: true, groq: false, live: false, randomInt: (a, b) => crypto.randomInt(a, b), randomHex: n => crypto.randomBytes(n).toString('hex'), saveUpload: () => null });
+api.configure({ demo: true, groq: false, live: false, randomInt: (a, b) => crypto.randomInt(a, b), randomHex: n => crypto.randomBytes(n).toString('hex'), saveUpload: (name, b64, dataUrl) => dataUrl });
 store.reset();
 
 async function req(method, p, body) {
@@ -67,9 +67,25 @@ async function call(phone, lang, lines) {
 
   // Chapter 2: Ramesh, the Sholur FRC member, checks the claim and accepts it (29 Nov, 7:40 pm).
   clock = RealDate.parse('2026-11-29T14:10:00Z');
-  const otp = await req('POST', '/api/auth/otp', { phone: '9000000002' });
-  const { token } = await req('POST', '/api/auth/verify', { phone: '9000000002', otp: otp.demoOtp });
-  const asFrc = (m, p, body) => api.handle({ method: m, path: p, headers: { authorization: 'Bearer ' + token }, body }).then(r => { if (r.status !== 200) throw new Error(p + ': ' + r.data.error); return r.data; });
+  const signIn = async phone => {
+    const o = await req('POST', '/api/auth/otp', { phone });
+    const { token } = await req('POST', '/api/auth/verify', { phone, otp: o.demoOtp });
+    return (m, p, body) => api.handle({ method: m, path: p, headers: { authorization: 'Bearer ' + token }, body }).then(r => { if (r.status !== 200) throw new Error(p + ': ' + r.data.error); return r.data; });
+  };
+  const asFrc = await signIn('9000000002');
+  // Sanchay picks up an automatic update call and says a few words
+  const pickUp = async (reply) => {
+    const cb = store.db.callbacks.filter(c => c.phone === SANCHAY && c.status === 'ringing').pop();
+    if (!cb) throw new Error('no callback ringing');
+    let r = await req('POST', `/api/phone/callback/${cb.id}/answer`, {});
+    const log = ['AI: ' + r.say];
+    tick(30 + r.say.length / 14);
+    r = await req('POST', `/api/phone/${r.callId}/input`, { text: reply });
+    log.push('SANCHAY: ' + reply, 'AI: ' + r.say);
+    tick(5);
+    await req('POST', `/api/phone/${r.callId}/hangup`, {});
+    return log;
+  };
   await asFrc('POST', `/api/claims/${claimId}/frc-review`, { decision: 'accept', note: 'Form complete. Boundaries match the Sholur village map, and Maran on the north side is a known neighbour.' });
   console.log('\n--- Ramesh accepted', claimId);
 
@@ -102,8 +118,48 @@ async function call(phone, lang, lines) {
     "Maran's field", 'The forest starts there', 'The stream', 'I do not know the west side well', 'No'
   ]);
   console.log('\n' + bomman.log.join('\n'));
+
+  // Chapter 5: Ramesh confirms both witnesses (30 Nov, 8:30 am).
+  clock = RealDate.parse('2026-11-30T03:00:00Z');
+  let cl = store.findClaim(claimId);
+  const [wMaran, wBomman] = cl.witnesses;
+  await asFrc('POST', `/api/claims/${claimId}/witness/${wMaran.id}/review`, { decision: 'accept', note: 'North-side neighbour for 30 years. All 6 answers match the claim.' });
+  tick(240);
+  await asFrc('POST', `/api/claims/${claimId}/witness/${wBomman.id}/review`, { decision: 'accept', note: 'Knows the land well. Did not know the west side; Maran confirms it. Field officer to re-check the west side.' });
+  console.log('\n--- Ramesh confirmed Maran and Bomman · stage', store.findClaim(claimId).stage);
+  tick(60);
+  console.log((await pickUp('Thank you. I will wait for the officers.')).join('\n'));
+
+  // Chapter 6: field officer K. Suresh fixes the visit for 11 am the same day (30 Nov, 9:00 am).
+  clock = RealDate.parse('2026-11-30T03:30:00Z');
+  const asField = await signIn('9000000003');
+  await asField('POST', `/api/claims/${claimId}/visit`, { date: '2026-11-30T05:30:00.000Z' });
+  console.log('\n--- K. Suresh fixed the visit for 30 Nov, 11:00 am');
+  tick(60);
+  console.log((await pickUp('Yes, I will be at the land with my wife. Maran and Bomman will also come.')).join('\n'));
+
+  // Chapter 7: the visit (30 Nov, 11:00 to 11:40 am). Walk the boundary, photos, witnesses in person, report.
+  clock = RealDate.parse('2026-11-30T05:30:00Z');
+  const centre = [11.48160, 76.65780];
+  const boundary = [];
+  const R = [58, 61, 63, 60, 57, 55, 58, 62, 64, 61, 56, 54, 57, 60, 62, 59];
+  for (let i = 0; i < R.length; i++) {
+    const a = (i / R.length) * 2 * Math.PI;
+    const dN = R[i] * Math.cos(a) * 1.02, dE = R[i] * Math.sin(a);
+    boundary.push([+(centre[0] + dN / 111320).toFixed(6), +(centre[1] + dE / (111320 * Math.cos(centre[0] * Math.PI / 180))).toFixed(6)]);
+  }
+  const photos = require('./story-photos.json');
+  for (const [i, dataUrl] of photos.entries()) { clock = RealDate.parse(['2026-11-30T05:38:00Z', '2026-11-30T05:49:00Z', '2026-11-30T05:56:00Z'][i]); await asField('POST', `/api/claims/${claimId}/photo`, { dataUrl }); }
+  clock = RealDate.parse('2026-11-30T06:12:00Z');
+  const checks = {}; checks[wMaran.id] = 'confirmed'; checks[wBomman.id] = 'confirmed';
+  await asField('POST', `/api/claims/${claimId}/report`, { boundary, witnessChecks: checks,
+    report: "Walked the full boundary with Sanchay, Meena and FRC member Ramesh. North: old stone wall with Maran's field. East: forest edge. South: the small stream. West: Rangan's coffee estate fence. Ragi, beans and pepper growing; old pepper vines show long use. Maran and Bomman confirmed in person; Bomman now pointed out the west side correctly." });
+  console.log('\n--- K. Suresh submitted the field report · stage', store.findClaim(claimId).stage, '·', store.findClaim(claimId).fieldVisit.areaAcres, 'acres');
+  tick(60);
+  console.log((await pickUp('Thank you. Please tell me when the Gram Sabha is.')).join('\n'));
+
   const c = store.findClaim(claimId);
-  console.log('\nStage', c.stage, '· witnesses', c.witnesses.map(w => `${w.name} ${w.score}/${w.total} flags=${JSON.stringify(w.flags)} frc=${w.frc}`).join(' | '));
+  console.log('\nStage', c.stage, '· witnesses', c.witnesses.map(w => `${w.name} ${w.score}/${w.total} flags=${JSON.stringify(w.flags)} frc=${w.frc && w.frc.decision} inPerson=${w.inPerson}`).join(' | '));
 
   const db = JSON.parse(JSON.stringify(store.db));
   db.sessions = {};

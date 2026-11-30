@@ -316,6 +316,7 @@ VS.route('/claim', async (app, params) => {
       ${s.at ? `<p class="sp-when">${icon('cal', '#8A7F68', 14, 2)}${s.state === 'current' ? 'Since ' : ''}${fmt.dt(s.at)}${s.by ? ' · ' + esc(s.by) : ''}</p>` : ''}
       <p class="sp-sum">${esc(s.summary)}</p>
       ${s.points.length ? `<ul class="sp-points">${s.points.map(x => `<li>${icon('check', '#1E7A46', 15, 2.2)}<span>${esc(x)}</span></li>`).join('')}</ul>` : ''}
+      ${i === 3 && (c.fieldVisit.photos || []).filter(Boolean).length ? `<h3 class="cd-h">Photos from the visit</h3><div class="fv-photos">${c.fieldVisit.photos.filter(Boolean).map((u, k) => `<a href="${esc(u)}" target="_blank" rel="noopener" aria-label="Open photo ${k + 1}"><img src="${esc(u)}" alt="Field visit photo ${k + 1}" loading="lazy"></a>`).join('')}</div>` : ''}
       ${calls.length ? `<h3 class="cd-h">Calls in this step</h3><div class="sp-calls">${calls.map(cl => `<a class="sp-call" href="#/call?id=${encodeURIComponent(cl.id)}&from=${c.id}">
           ${ico(cl.direction === 'out' ? 'out' : (KIND_STYLE[cl.kind] || KIND_STYLE.unknown)[0], cl.direction === 'out' ? 'terracotta' : 'forest', 18)}
           <span class="sp-call-m"><b>${esc(callTitle(cl))}</b><span>${fmt.dt(cl.at)} · ${fmt.dur(cl.durationSec)}${cl.language && cl.language !== 'en' ? ' · ' + langName(cl.language) : ''}${cl.docNo ? ' · ' + cl.docNo : ''}</span></span>
